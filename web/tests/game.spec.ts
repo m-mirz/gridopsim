@@ -26,6 +26,22 @@ test.beforeEach(async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test('the substations appear where they stay', async ({ page }) => {
+  await page.addInitScript(() => {
+    const places = new Set<string>();
+    Object.assign(window, { places });
+    new MutationObserver(() => {
+      const site = document.querySelector<HTMLElement>('.site');
+      if (site) places.add(site.style.transform);
+    }).observe(document, { childList: true, subtree: true, attributes: true });
+  });
+  await page.reload();
+  await at(page, 'Port Meridian');
+  await page.waitForTimeout(300);
+  const places = await page.evaluate(() => [...(window as unknown as { places: Set<string> }).places]);
+  expect(places).toHaveLength(1);
+});
+
 test('connecting everyone starts the plant, and the clock burns the gas', async ({ page }) => {
   await expect(page.getByText('wants 60 MW')).toBeVisible();
   await connect(page, 'Port Meridian', 'Eastvale');

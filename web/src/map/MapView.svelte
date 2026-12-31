@@ -34,6 +34,9 @@
   let scene = $state<MapScene | undefined>();
   let view: View = $state({ x: 0, y: 0, scale: 8, width: 1, height: 1 });
 
+  /** Whether the map has its size and shows the island: before that, nothing has its place yet. */
+  let placed = $state(false);
+
   /** A line being drawn: from a substation, over bends, to the pointer. */
   let draft = $state<{ from: Substation; bends: Point[] } | null>(null);
   let pointer = $state<Point | null>(null);
@@ -74,11 +77,10 @@
       onfail(`The map needs WebGL 2, which this browser does not give: ${error}`);
       return;
     }
-    let first = true;
     const observer = new ResizeObserver(() => {
       view = { ...view, width: area.clientWidth, height: area.clientHeight };
-      if (first) fit();
-      first = false;
+      if (!placed) fit();
+      placed = true;
     });
     observer.observe(area);
     return () => {
@@ -234,7 +236,7 @@
   oncontextmenu={(e) => e.preventDefault()}
 >
   <canvas bind:this={canvas}></canvas>
-  {#each snapshot.substations as s (s.id)}
+  {#each placed ? snapshot.substations : [] as s (s.id)}
     {const [x, y] = $derived(toScreen(view, s.at))}
     {const supply = $derived(s.consumers[0]?.supply)}
     <button
