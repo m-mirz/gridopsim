@@ -1,0 +1,52 @@
+{
+  "time": {
+    "tick_minutes": 15,
+    "minutes_per_second": 12,
+    "days_per_month": 2,
+    "first_month": 10
+  },
+  "gas": {
+    "delivery_gwh": 90,
+    "deliveries": [1.0, 0.75, 0.5, 0.25, 0.0]
+  },
+  "physics": {
+    "frequency_hz": 50,
+    "plant_voltage_pu": 1.05,
+    "low_voltage_pu": 0.9,
+    "shed_below_pu": 0.8,
+    "loss_tolerance_mw": 0.01
+  },
+  "levels": {
+    "110": { "kv": 110, "line": "al_st_265_35" }
+  },
+  "line_types": {
+    "al_st_265_35": {
+      "name": "Al/St 265/35",
+      "r_ohm_per_km": 0.1095,
+      "x_ohm_per_km": 0.39,
+      "c_nf_per_km": 9.2,
+      "rating_a": 680
+    }
+  },
+  "substation": { "level": "110", "busbars": 2, "min_distance_km": 3 },
+  "island": { "radius_km": 50, "vertices": 180, "roughness": 0.2 },
+  "sites": [
+    {
+      "name": "Port Meridian", "level": "110", "bearing_deg": 205, "from_centre": 0.88,
+      "plant": { "name": "Port Meridian CCGT", "p_max_mw": 150, "efficiency": 0.55 }
+    },
+    {
+      "name": "Eastvale", "level": "110", "bearing_deg": 20, "from_centre": 0.5,
+      "consumer": { "kind": "town", "name": "Eastvale", "p_mw": 60, "power_factor": 0.97, "feeders": 10, "priority": 1 }
+    },
+    {
+      "name": "Norrholm", "level": "110", "bearing_deg": 120, "from_centre": 0.66,
+      "consumer": { "kind": "factory", "name": "Norrholm Smelter", "p_mw": 40, "power_factor": 0.92, "feeders": 4, "priority": 2 }
+    }
+  ],
+  "substation_names": [
+    "Ashby", "Birkfell", "Calder", "Dunmoor", "Elmstead", "Fernhill", "Greywater", "Hollin", "Isley",
+    "Kestrel", "Larkrise", "Millbeck", "Nettleham", "Oakhanger", "Penrow", "Quarry Bank", "Ravensby",
+    "Stonegate", "Thornley", "Upwell", "Wetherby", "Yarrow"
+  ]
+}

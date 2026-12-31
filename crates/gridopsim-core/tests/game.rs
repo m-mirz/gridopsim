@@ -1,0 +1,438 @@
+//! Whole games, without a screen.
+
+use gridopsim_core::physics::Cause;
+use gridopsim_core::rng::Rng;
+use gridopsim_core::snapshot::Supply;
+use gridopsim_core::world::Id;
+use gridopsim_core::{Command, Data, Game, Refusal, Snapshot};
+
+fn game() -> Game {
+    Game::new(Data::standard(), 1)
+}
+
+fn at(game: &Game, name: &str) -> Id {
+    let snapshot = game.snapshot();
+    let found = snapshot.substations.iter().find(|s| s.name == name);
+    found.unwrap_or_else(|| panic!("no {name}")).id
+}
+
+fn line(from: Id, to: Id) -> Command {
+    let bends = Vec::new();
+    Command::BuildLine { from, to, bends }
+}
+
+/// The plant, the town and the factory.
+fn sites(game: &Game) -> [Id; 3] {
+    ["Port Meridian", "Eastvale", "Norrholm"].map(|name| at(game, name))
+}
+
+fn supplies(snapshot: &Snapshot) -> Vec<Supply> {
+    let consumers = snapshot.substations.iter().flat_map(|s| &s.consumers);
+    consumers.map(|c| c.supply).collect()
+}
+
+/// What has to hold for any grid whatsoever.
+fn check(game: &Game) {
+    let s = game.snapshot();
+    assert_eq!(game.solution().error, None);
+    let b = &s.balance;
+    let off = b.production - b.served - b.losses;
+    assert!(off.abs() < 0.05, "out of balance by {off} MW: {b:?}");
+    assert!(b.production <= b.capacity + 0.05, "{b:?}");
+    assert!(s.gas.stock_gwh >= 0.0);
+    for v in s.substations.iter().filter_map(|s| s.voltage) {
+        assert!(v.is_finite() && v > 0.5 && v < 1.5, "{v} per unit");
+    }
+    for c in s.substations.iter().flat_map(|s| &s.consumers) {
+        assert!((0.0..=c.demand).contains(&c.served), "{c:?}");
+    }
+}
+
+#[test]
+fn a_line_to_each_consumer_supplies_both() {
+    let mut game = game();
+    let [plant, town, factory] = sites(&game);
+    assert_eq!(supplies(&game.snapshot()), [Supply::Waiting; 2]);
+    assert_eq!(game.snapshot().balance.production, 0.0);
+
+    game.apply(line(plant, town)).unwrap();
+    assert_eq!(supplies(&game.snapshot()), [Supply::Full, Supply::Waiting]);
+    game.apply(line(plant, factory)).unwrap();
+    let snapshot = game.snapshot();
+    assert_eq!(supplies(&snapshot), [Supply::Full; 2]);
+    assert_eq!(snapshot.balance.served, 100.0);
+    assert!(snapshot.balance.losses > 0.5 && snapshot.balance.losses < 10.0);
+    check(&game);
+}
+
+/// Against the textbook: the voltage at the end of a short line by hand.
+#[test]
+fn losses_and_current_are_those_of_the_conductor() {
+    let mut game = game();
+    let [plant, town, _] = sites(&game);
+    game.apply(line(plant, town)).unwrap();
+    let snapshot = game.snapshot();
+    let (line, flow) = (&snapshot.lines[0], snapshot.lines[0].flow.as_ref().unwrap());
+    // 60 MW at a power factor of 0.97, at the voltage solved: 3·I²·R, the charging current aside.
+    let voltage = snapshot.substations.iter().find(|s| s.id == town);
+    let kv = 110.0 * voltage.unwrap().voltage.unwrap();
+    let amps = 60e3 / 0.97 / (3f64.sqrt() * kv);
+    let losses = 3.0 * amps * amps * 0.1095 * line.length_km / 1e6;
+    assert!(
+        (flow.amps - amps).abs() < 0.03 * amps,
+        "{} A, {amps} A",
+        flow.amps
+    );
+    assert!((flow.losses - losses).abs() < 0.05 * losses);
+    assert!((flow.loading - flow.amps / 680.0).abs() < 1e-12);
+}
+
+#[test]
+fn an_open_line_leaves_the_town_dark_and_its_energy_counts() {
+    let mut game = game();
+    let [plant, town, _] = sites(&game);
+    game.apply(line(plant, town)).unwrap();
+    let id = game.snapshot().lines[0].id;
+    game.apply(Command::SwitchLine { id, closed: false })
+        .unwrap();
+    assert_eq!(supplies(&game.snapshot())[0], Supply::Dark);
+    assert!(game.snapshot().lines[0].flow.is_none());
+    (0..4).for_each(|_| game.tick());
+    // An hour of the town, but not of the factory, which was never connected.
+    assert!((game.snapshot().energy.not_served_mwh - 60.0).abs() < 1e-9);
+    game.apply(Command::SwitchLine { id, closed: true })
+        .unwrap();
+    assert_eq!(supplies(&game.snapshot())[0], Supply::Full);
+    check(&game);
+}
+
+#[test]
+fn a_line_open_at_one_end_draws_only_its_charging_power() {
+    let mut game = game();
+    let [plant, town, _] = sites(&game);
+    game.apply(line(plant, town)).unwrap();
+    let (&id, of) = game.world().lines.iter().next().unwrap();
+    let end = of.ends[1];
+    let open = Command::SetBreaker {
+        substation: end.substation,
+        bay: end.bay,
+        closed: false,
+    };
+    game.apply(open).unwrap();
+    let flow = game.solution().lines[&id];
+    // 110 kV at 1.05 per unit and 2.89 µS/km.
+    let charging = 115.5f64.powi(2) * 2.89e-6 * game.world().lines[&id].length_km;
+    assert!((flow.q[0] + charging).abs() < 0.02 * charging, "{flow:?}");
+    assert!(flow.p[0].abs() < 0.01 && flow.p[1].abs() < 1e-6);
+    assert_eq!(supplies(&game.snapshot())[0], Supply::Dark);
+    check(&game);
+}
+
+#[test]
+fn parallel_circuits_share_the_flow_and_are_numbered() {
+    let mut game = game();
+    let [plant, town, _] = sites(&game);
+    game.apply(line(plant, town)).unwrap();
+    let one = game.snapshot().balance.losses;
+    game.apply(line(town, plant)).unwrap();
+    let snapshot = game.snapshot();
+    // Half, and a little less, as the voltage at the town is higher.
+    let share = snapshot.balance.losses / one;
+    assert!(share > 0.4 && share < 0.5, "{share}");
+    assert_eq!(
+        snapshot.lines.iter().map(|l| l.circuit).collect::<Vec<_>>(),
+        [1, 2]
+    );
+    game.apply(Command::RemoveLine {
+        id: snapshot.lines[0].id,
+    })
+    .unwrap();
+    game.apply(line(plant, town)).unwrap();
+    let circuits: Vec<u32> = game.snapshot().lines.iter().map(|l| l.circuit).collect();
+    assert_eq!(circuits, [2, 1]);
+}
+
+#[test]
+fn the_gas_runs_out_and_the_next_delivery_brings_the_lights_back() {
+    let mut game = game();
+    let [plant, town, factory] = sites(&game);
+    game.apply(line(plant, town)).unwrap();
+    game.apply(line(plant, factory)).unwrap();
+    let forecast = game.snapshot().gas.days_left.unwrap();
+    let year = game.data().time.ticks_per_year();
+    let mut empty = None;
+    for _ in 0..year {
+        game.tick();
+        if empty.is_none() && game.snapshot().gas.stock_gwh == 0.0 {
+            empty = Some(game.world().tick as f64 / 96.0);
+            assert_eq!(supplies(&game.snapshot()), [Supply::Dark; 2]);
+        }
+    }
+    let empty = empty.expect("a full delivery does not last a year");
+    assert!(
+        (empty - forecast).abs() < 0.1,
+        "{empty} days, forecast {forecast}"
+    );
+    let snapshot = game.snapshot();
+    assert_eq!((snapshot.date.year, snapshot.date.month), (2, 10));
+    assert_eq!(supplies(&snapshot), [Supply::Full; 2]);
+    assert!((snapshot.gas.stock_gwh - 67.5).abs() < 1e-9);
+    check(&game);
+}
+
+#[test]
+fn deliveries_end_after_the_last_year() {
+    let mut game = game();
+    for _ in 0..6 * game.data().time.ticks_per_year() {
+        game.tick();
+    }
+    let gas = game.snapshot().gas;
+    assert!((gas.stock_gwh - 90.0 * 2.5).abs() < 1e-9);
+    assert!(gas.deliveries_gwh.is_empty());
+}
+
+#[test]
+fn what_a_plant_cannot_cover_is_shed_by_priority() {
+    let mut data = Data::standard();
+    data.sites[0].plant.as_mut().unwrap().p_max_mw = 80.0;
+    let mut game = Game::new(data, 1);
+    let [plant, town, factory] = sites(&game);
+    game.apply(line(plant, town)).unwrap();
+    game.apply(line(plant, factory)).unwrap();
+    let snapshot = game.snapshot();
+    // The town is shed last.
+    assert_eq!(supplies(&snapshot), [Supply::Full, Supply::Part]);
+    let causes: Vec<Cause> = game.solution().shed.values().copied().collect();
+    assert_eq!(causes, [Cause::Capacity]);
+    // One more of the factory's feeders, 10 MW each, would be too much with the losses.
+    assert_eq!(snapshot.balance.served, 70.0);
+    check(&game);
+}
+
+/// Far more than a line can carry: no solution of the power flow, so load goes until there is one.
+#[test]
+fn a_grid_without_a_solution_sheds_load() {
+    let mut data = Data::standard();
+    data.sites[0].plant.as_mut().unwrap().p_max_mw = 5000.0;
+    data.sites[1].consumer.as_mut().unwrap().p_mw = 800.0;
+    let mut game = Game::new(data, 1);
+    let [plant, town, _] = sites(&game);
+    game.apply(line(plant, town)).unwrap();
+    let snapshot = game.snapshot();
+    assert_eq!(supplies(&snapshot)[0], Supply::Part);
+    assert!(snapshot.balance.served > 50.0 && snapshot.balance.served < 400.0);
+    assert!(game.solution().solves < 100);
+    let causes: Vec<Cause> = game.solution().shed.values().copied().collect();
+    assert_eq!(causes, [Cause::Collapse]);
+    let events: Vec<&str> = game.events().map(|e| e.text.as_str()).collect();
+    assert!(events.contains(&"Eastvale is partly cut off: the voltage would collapse"));
+    check(&game);
+}
+
+/// Both consumers on one circuit: with the longer way first, the far end's voltage gets too low. The
+/// power flow has a solution all the same, so it is no collapse, and one feeder of the factory is enough.
+#[test]
+fn a_long_way_first_ends_in_undervoltage() {
+    let chain = |order: fn([Id; 3]) -> [Id; 3]| {
+        let mut game = game();
+        let [a, b, c] = order(sites(&game));
+        game.apply(line(a, b)).unwrap();
+        game.apply(line(b, c)).unwrap();
+        check(&game);
+        game
+    };
+    let town_first = chain(|[plant, town, factory]| [plant, town, factory]);
+    let causes: Vec<Cause> = town_first.solution().shed.values().copied().collect();
+    assert_eq!(causes, [Cause::Undervoltage]);
+    let factory = at(&town_first, "Norrholm");
+    let voltage = town_first.solution().voltages[&factory];
+    assert!((0.84..0.86).contains(&voltage), "{voltage}");
+    assert_eq!(town_first.snapshot().balance.served, 90.0);
+
+    let factory_first = chain(|[plant, town, factory]| [plant, factory, town]);
+    assert!(factory_first.solution().shed.is_empty());
+    let events: Vec<&str> = factory_first.events().map(|e| e.text.as_str()).collect();
+    assert!(
+        events.contains(&"Eastvale: voltage is low, 0.85 pu"),
+        "{events:?}"
+    );
+}
+
+/// However the number of feeders to open is searched for, one fewer must not do.
+#[test]
+fn no_feeder_is_opened_that_need_not_be() {
+    let served = |feeders: u32, p_mw: f64| {
+        let mut data = Data::standard();
+        data.sites[0].plant.as_mut().unwrap().p_max_mw = 5000.0;
+        let town = data.sites[1].consumer.as_mut().unwrap();
+        (town.p_mw, town.feeders) = (p_mw, feeders);
+        let mut game = Game::new(data, 1);
+        let [plant, town, _] = sites(&game);
+        game.apply(line(plant, town)).unwrap();
+        check(&game);
+        game.snapshot().balance.served
+    };
+    for feeders in 1..=24 {
+        let gets = served(feeders, 400.0);
+        let each = 400.0 / f64::from(feeders);
+        // The same town without the feeders shed is served in full, and with one more it is not.
+        if gets > 0.0 {
+            assert_eq!(served(1, gets), gets, "{feeders} feeders");
+        }
+        assert_eq!(served(1, gets + each), 0.0, "{feeders} feeders");
+    }
+}
+
+/// The island with no solution must not take the other one down.
+#[test]
+fn an_island_that_collapses_leaves_the_other_alone() {
+    let mut data = Data::standard();
+    let mut second = data.sites[0].clone();
+    second.name = "Second".into();
+    second.bearing_deg = 300.0;
+    data.sites.push(second);
+    data.sites[0].plant.as_mut().unwrap().p_max_mw = 5000.0;
+    data.sites[1].consumer.as_mut().unwrap().p_mw = 3000.0;
+    let mut game = Game::new(data, 1);
+    let [plant, town, factory] = sites(&game);
+    let second = at(&game, "Second");
+    game.apply(line(second, factory)).unwrap();
+    game.apply(line(plant, town)).unwrap();
+    assert_eq!(supplies(&game.snapshot())[1], Supply::Full);
+    assert_ne!(supplies(&game.snapshot())[0], Supply::Full);
+    check(&game);
+}
+
+#[test]
+fn plants_share_the_load_by_capacity() {
+    let mut data = Data::standard();
+    let mut second = data.sites[0].clone();
+    second.name = "Second".into();
+    second.bearing_deg = 300.0;
+    second.plant.as_mut().unwrap().p_max_mw = 75.0;
+    data.sites.push(second);
+    let mut game = Game::new(data, 1);
+    let [plant, town, _] = sites(&game);
+    let second = at(&game, "Second");
+    game.apply(line(plant, town)).unwrap();
+    game.apply(line(second, town)).unwrap();
+    let outputs: Vec<f64> = game.solution().plants.values().map(|[p, _]| *p).collect();
+    assert!((outputs[0] - 2.0 * outputs[1]).abs() < 0.05, "{outputs:?}");
+    check(&game);
+}
+
+#[test]
+fn commands_that_make_no_sense_are_refused_and_change_nothing() {
+    let mut game = game();
+    let [plant, town, _] = sites(&game);
+    let before = serde_json::to_string(&game.snapshot()).unwrap();
+    let near = game.world().substations[&town].at;
+    let bends = vec![[90.0, 0.0]];
+    let refused = [
+        (Command::BuildSubstation { at: [90.0, 0.0] }, Refusal::AtSea),
+        (
+            Command::BuildSubstation {
+                at: [f64::NAN, 0.0],
+            },
+            Refusal::AtSea,
+        ),
+        (Command::BuildSubstation { at: near }, Refusal::TooClose),
+        (line(town, town), Refusal::SameSubstation),
+        (line(town, 999), Refusal::Unknown),
+        (
+            Command::BuildLine {
+                from: plant,
+                to: town,
+                bends,
+            },
+            Refusal::CrossesSea,
+        ),
+        (Command::RemoveSubstation { id: town }, Refusal::NotYours),
+        (Command::RemoveLine { id: town }, Refusal::Unknown),
+    ];
+    for (command, why) in refused {
+        assert!(game.quote(&command).refusal.is_some());
+        assert_eq!(game.apply(command), Err(why));
+    }
+    assert_eq!(serde_json::to_string(&game.snapshot()).unwrap(), before);
+}
+
+#[test]
+fn a_substation_goes_with_its_lines() {
+    let mut game = game();
+    let [plant, town, factory] = sites(&game);
+    game.apply(Command::BuildSubstation { at: [0.0, 0.0] })
+        .unwrap();
+    let hub = at(&game, "Ashby");
+    for to in [plant, town, factory] {
+        game.apply(line(hub, to)).unwrap();
+    }
+    assert_eq!(supplies(&game.snapshot()), [Supply::Full; 2]);
+    game.apply(Command::RemoveSubstation { id: hub }).unwrap();
+    assert!(game.snapshot().lines.is_empty());
+    assert_eq!(supplies(&game.snapshot()), [Supply::Dark; 2]);
+    check(&game);
+}
+
+/// Something a player might do, or not, at random.
+fn random_command(game: &Game, rng: &mut Rng) -> Command {
+    let snapshot = game.snapshot();
+    let mut pick = |n: usize| (rng.unit() * n as f64) as usize;
+    let substation = &snapshot.substations[pick(snapshot.substations.len())];
+    let other = snapshot.substations[pick(snapshot.substations.len())].id;
+    let lines = &snapshot.lines;
+    match pick(10) {
+        0 | 1 => Command::BuildSubstation {
+            at: [pick(100) as f64 - 50.0, pick(100) as f64 - 50.0],
+        },
+        2 if !lines.is_empty() => Command::RemoveLine {
+            id: lines[pick(lines.len())].id,
+        },
+        3 if pick(4) == 0 => Command::RemoveSubstation { id: substation.id },
+        4 | 5 if !lines.is_empty() => Command::SwitchLine {
+            id: lines[pick(lines.len())].id,
+            closed: pick(3) > 0,
+        },
+        6 | 7 => {
+            let bays = &game.world().substations[&substation.id].bays;
+            match bays.len() {
+                0 => line(substation.id, other),
+                n => Command::SetBreaker {
+                    substation: substation.id,
+                    bay: bays[pick(n)].id,
+                    closed: pick(3) > 0,
+                },
+            }
+        }
+        _ => line(substation.id, other),
+    }
+}
+
+/// Any grid a player can make has a solution or is dark, balances, and never stops the game. The
+/// same commands make the same game.
+#[test]
+fn random_games_hold_together_and_repeat() {
+    let play = |seed: u64| {
+        let mut rng = Rng::new(seed);
+        let mut data = Data::standard();
+        // Now and then more than one line can carry.
+        for site in &mut data.sites {
+            if let Some(consumer) = &mut site.consumer {
+                consumer.p_mw *= rng.between(0.5, 6.0);
+            }
+        }
+        data.sites[0].plant.as_mut().unwrap().p_max_mw = rng.between(50.0, 900.0);
+        let mut game = Game::new(data, seed);
+        for _ in 0..80 {
+            let command = random_command(&game, &mut rng);
+            let _ = game.apply(command);
+            check(&game);
+            game.tick();
+            check(&game);
+        }
+        serde_json::to_string(&game.snapshot()).unwrap()
+    };
+    for seed in 0..6 {
+        assert_eq!(play(seed), play(seed), "seed {seed}");
+    }
+}

@@ -1,0 +1,25 @@
+[package]
+name = "gridopsim-wasm"
+description = "The game as WebAssembly: JSON in and out, no game rules"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# Exports the solve-time measurement of `npm run bench`, which the page does not need.
+bench = ["dep:gridoxide-core"]
+
+[dependencies]
+gridoxide-core = { workspace = true, optional = true }
+gridopsim-core = { path = "../gridopsim-core" }
+serde_json.workspace = true
+wasm-bindgen.workspace = true
+
+[[example]]
+name = "solve_time"
+required-features = ["bench"]

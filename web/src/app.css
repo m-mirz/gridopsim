@@ -1,0 +1,115 @@
+:root {
+  color-scheme: light;
+  --ink: #17303a;
+  --ink-2: #4d636c;
+  --panel: #fbfcfa;
+  --rule: #d5dcdc;
+  --mark: #f2b134;
+  --good: #1f7a4d;
+  --warning: #a65300;
+  --alarm: #b81d18;
+  --gas: #d9921a;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: #c5d8de;
+  overflow: hidden;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+h2 {
+  font-size: 16px;
+  line-height: 1.25;
+}
+
+h3 {
+  font-size: 13px;
+  color: var(--ink-2);
+  font-weight: 600;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+.button {
+  padding: 5px 11px;
+  border: 1px solid #b6c1c3;
+  border-radius: 5px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.button:hover {
+  border-color: var(--ink);
+}
+
+.button[aria-pressed='true'] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #fff;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.panel {
+  background: var(--panel);
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgb(23 48 58 / 0.2), 0 6px 20px rgb(23 48 58 / 0.12);
+}
+
+.good {
+  color: var(--good);
+}
+
+.warning {
+  color: var(--warning);
+}
+
+.alarm {
+  color: var(--alarm);
+}
+
+dl.values {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 3px 12px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+dl.values dt {
+  color: var(--ink-2);
+}
+
+dl.values dd {
+  margin: 0;
+  text-align: right;
+}

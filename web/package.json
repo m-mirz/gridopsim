@@ -1,0 +1,34 @@
+{
+  "name": "gridopsim",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "wasm": "wasm-pack build ../crates/gridopsim-wasm --target web --release --out-dir ../../web/src/wasm --out-name gridopsim_wasm",
+    "dev": "npm run wasm && vite",
+    "build": "npm run wasm && npm run licenses && vite build",
+    "licenses": "node scripts/licenses.mjs",
+    "preview": "vite preview --port 4174 --strictPort",
+    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "size": "node scripts/check-size.mjs",
+    "bench": "wasm-pack build ../crates/gridopsim-wasm --target web --release --out-dir ../../web/bench-wasm --out-name bench --features bench && node scripts/bench.mjs",
+    "test": "vitest run",
+    "e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.0",
+    "@sveltejs/vite-plugin-svelte": "^7.3.1",
+    "@types/node": "^26.6.6",
+    "@types/three": "0.187.0",
+    "svelte": "^5.57.3",
+    "svelte-check": "^4.7.8",
+    "typescript": "^5.9.3",
+    "vite": "^8.3.6",
+    "vitest": "^5.1.0",
+    "wasm-pack": "^0.15.1"
+  },
+  "dependencies": {
+    "three": "0.187.0"
+  }
+}
