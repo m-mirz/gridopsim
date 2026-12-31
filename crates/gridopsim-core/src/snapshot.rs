@@ -164,7 +164,7 @@ impl Snapshot {
 
         let burn_mw = game.gas_burn_mw();
         let to_delivery = time.ticks_per_year() - world.tick % time.ticks_per_year();
-        let days_left = (burn_mw > 0.0).then(|| world.gas_mwh / burn_mw / 24.0);
+        let days_left = (burn_mw > 0.0).then_some(world.gas_mwh / burn_mw / 24.0);
         let ticks_left = days_left.map(|days| (days * time.ticks_per_day() as f64) as u64);
         let gas = Gas {
             stock_gwh: world.gas_mwh / 1000.0,
