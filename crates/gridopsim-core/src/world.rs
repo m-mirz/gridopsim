@@ -1,0 +1,325 @@
+//! What there is in the game, apart from the physics: who owns what, where, and how it is switched.
+//!
+//! Every change to how the grid is connected goes through a method here that counts it, so that
+//! [`Physics`](crate::physics::Physics) knows when to make its model anew.
+
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+
+use crate::data::{ConsumerData, Data, PlantData, Site};
+use crate::island::{Island, Point, distance};
+use crate::rng::Rng;
+
+/// Of a substation, bay, line, plant or consumer: never given twice in a game.
+pub type Id = u32;
+
+#[derive(Clone, Debug)]
+pub struct World {
+    pub island: Island,
+    pub substations: BTreeMap<Id, Substation>,
+    pub lines: BTreeMap<Id, Line>,
+    pub plants: BTreeMap<Id, Plant>,
+    pub consumers: BTreeMap<Id, Consumer>,
+    /// Ticks since the start.
+    pub tick: u64,
+    /// In stock, MWh of gas.
+    pub gas_mwh: f64,
+    /// MWh over the whole game.
+    pub energy: Energy,
+    next_id: Id,
+    names_given: usize,
+    connections: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct Energy {
+    pub served_mwh: f64,
+    /// What consumers wanted and did not get since they were first supplied.
+    pub not_served_mwh: f64,
+    pub losses_mwh: f64,
+    pub gas_burnt_mwh: f64,
+}
+
+#[derive(Clone, Debug)]
+pub struct Substation {
+    pub name: String,
+    pub at: Point,
+    /// Its voltage level, a key of [`Data::levels`].
+    pub level: String,
+    pub busbars: usize,
+    pub bays: Vec<Bay>,
+    /// Whether the player built it, and may remove it.
+    pub own: bool,
+}
+
+/// What connects to the busbars: a disconnector to each of them, a breaker, and then a disconnector
+/// to what the bay is for. A coupler's breaker is between its two busbar disconnectors instead.
+#[derive(Clone, Debug)]
+pub struct Bay {
+    pub id: Id,
+    pub kind: BayKind,
+    /// Whether it is closed, as the disconnectors below.
+    pub breaker: bool,
+    pub busbar_disconnectors: Vec<bool>,
+    /// The one to the feeder. A coupler has none, and does not read it.
+    pub feeder_disconnector: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BayKind {
+    Coupler,
+    Line(Id),
+    Plant(Id),
+    Consumer(Id),
+}
+
+/// One circuit.
+#[derive(Clone, Debug)]
+pub struct Line {
+    pub ends: [LineEnd; 2],
+    /// Where it turns on its way.
+    pub bends: Vec<Point>,
+    pub length_km: f64,
+    /// A key of [`Data::line_types`].
+    pub line_type: String,
+    /// From 1, among those between the same substations.
+    pub circuit: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct LineEnd {
+    pub substation: Id,
+    pub bay: Id,
+}
+
+#[derive(Clone, Debug)]
+pub struct Plant {
+    pub substation: Id,
+    pub bay: Id,
+    pub data: PlantData,
+}
+
+#[derive(Clone, Debug)]
+pub struct Consumer {
+    pub substation: Id,
+    pub bay: Id,
+    pub data: ConsumerData,
+    /// Whether it was ever supplied: what it lacks counts from then on.
+    pub connected: bool,
+}
+
+impl World {
+    /// The island with its first sites, nothing connected, and the first delivery in stock.
+    pub fn new(data: &Data, seed: u64) -> Self {
+        let mut world = Self {
+            island: Island::new(&data.island, &mut Rng::new(seed)),
+            substations: BTreeMap::new(),
+            lines: BTreeMap::new(),
+            plants: BTreeMap::new(),
+            consumers: BTreeMap::new(),
+            tick: 0,
+            gas_mwh: 0.0,
+            energy: Energy::default(),
+            next_id: 1,
+            names_given: 0,
+            connections: 0,
+        };
+        for site in &data.sites {
+            world.add_site(data, site);
+        }
+        world
+    }
+
+    fn add_site(&mut self, data: &Data, site: &Site) {
+        let at = self.island.place(site.bearing_deg, site.from_centre);
+        let substation = self.add_substation(data, site.name.clone(), at, &site.level, false);
+        if let Some(plant) = &site.plant {
+            let id = self.id();
+            let bay = self.add_bay(substation, BayKind::Plant(id));
+            let data = plant.clone();
+            self.plants.insert(
+                id,
+                Plant {
+                    substation,
+                    bay,
+                    data,
+                },
+            );
+        }
+        if let Some(consumer) = &site.consumer {
+            let id = self.id();
+            let bay = self.add_bay(substation, BayKind::Consumer(id));
+            let data = consumer.clone();
+            let consumer = Consumer {
+                substation,
+                bay,
+                data,
+                connected: false,
+            };
+            self.consumers.insert(id, consumer);
+        }
+    }
+
+    fn id(&mut self) -> Id {
+        self.next_id += 1;
+        self.next_id - 1
+    }
+
+    /// Differs after every change to how the grid is connected.
+    pub fn connections(&self) -> u64 {
+        self.connections
+    }
+
+    /// The player's: named from the list, then numbered.
+    pub fn build_substation(&mut self, data: &Data, at: Point) -> Id {
+        let given = self.names_given;
+        self.names_given += 1;
+        let name = (data.substation_names.get(given))
+            .cloned()
+            .unwrap_or_else(|| format!("Substation {}", given + 1));
+        self.add_substation(data, name, at, &data.substation.level, true)
+    }
+
+    fn add_substation(
+        &mut self,
+        data: &Data,
+        name: String,
+        at: Point,
+        level: &str,
+        own: bool,
+    ) -> Id {
+        let id = self.id();
+        let busbars = data.substation.busbars;
+        let substation = Substation {
+            name,
+            at,
+            level: level.to_string(),
+            busbars,
+            bays: Vec::new(),
+            own,
+        };
+        self.substations.insert(id, substation);
+        if busbars == 2 {
+            self.add_bay(id, BayKind::Coupler);
+        }
+        self.connections += 1;
+        id
+    }
+
+    /// Adds a bay with its breaker closed. Feeders take turns between the busbars.
+    fn add_bay(&mut self, substation: Id, kind: BayKind) -> Id {
+        let id = self.id();
+        let substation = (self.substations.get_mut(&substation)).expect("a bay's substation");
+        let feeders = (substation.bays.iter()).filter(|b| b.kind != BayKind::Coupler);
+        let busbar = feeders.count() % substation.busbars;
+        let on = |i| kind == BayKind::Coupler || i == busbar;
+        substation.bays.push(Bay {
+            id,
+            kind,
+            breaker: true,
+            busbar_disconnectors: (0..substation.busbars).map(on).collect(),
+            feeder_disconnector: true,
+        });
+        self.connections += 1;
+        id
+    }
+
+    /// The way of a line, from the one substation over its bends to the other.
+    pub fn route(&self, from: Id, bends: &[Point], to: Id) -> Vec<Point> {
+        let mut route = vec![self.substations[&from].at];
+        route.extend_from_slice(bends);
+        route.push(self.substations[&to].at);
+        route
+    }
+
+    pub fn build_line(&mut self, data: &Data, from: Id, bends: Vec<Point>, to: Id) -> Id {
+        let id = self.id();
+        let length_km = length(&self.route(from, &bends, to));
+        let taken: Vec<u32> = self.between(from, to).map(|l| l.circuit).collect();
+        let circuit = (1..).find(|c| !taken.contains(c)).expect("a free number");
+        let ends = [from, to].map(|substation| LineEnd {
+            substation,
+            bay: self.add_bay(substation, BayKind::Line(id)),
+        });
+        let line = Line {
+            ends,
+            bends,
+            length_km,
+            line_type: data.levels[&self.substations[&from].level].line.clone(),
+            circuit,
+        };
+        self.lines.insert(id, line);
+        self.connections += 1;
+        id
+    }
+
+    fn between(&self, a: Id, b: Id) -> impl Iterator<Item = &Line> {
+        self.lines.values().filter(move |l| {
+            let ends = l.ends.map(|e| e.substation);
+            ends == [a, b] || ends == [b, a]
+        })
+    }
+
+    /// `Eastvale – Norrholm`, with the circuit's number from the second on.
+    pub fn line_name(&self, line: &Line) -> String {
+        let [a, b] = line
+            .ends
+            .map(|e| self.substations[&e.substation].name.as_str());
+        match line.circuit {
+            1 => format!("{a} – {b}"),
+            n => format!("{a} – {b} {n}"),
+        }
+    }
+
+    pub fn remove_line(&mut self, id: Id) {
+        let Some(line) = self.lines.remove(&id) else {
+            return;
+        };
+        for end in line.ends {
+            if let Some(substation) = self.substations.get_mut(&end.substation) {
+                substation.bays.retain(|bay| bay.id != end.bay);
+            }
+        }
+        self.connections += 1;
+    }
+
+    /// Removes a substation with the lines to it.
+    pub fn remove_substation(&mut self, id: Id) {
+        for line in self.lines_at(id) {
+            self.remove_line(line);
+        }
+        self.substations.remove(&id);
+        self.connections += 1;
+    }
+
+    pub fn lines_at(&self, substation: Id) -> Vec<Id> {
+        let at = |l: &Line| l.ends.iter().any(|e| e.substation == substation);
+        (self.lines.iter().filter(|(_, l)| at(l)))
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    pub fn bay(&self, substation: Id, bay: Id) -> Option<&Bay> {
+        let bays = &self.substations.get(&substation)?.bays;
+        bays.iter().find(|b| b.id == bay)
+    }
+
+    /// Whether there is such a bay.
+    pub fn set_breaker(&mut self, substation: Id, bay: Id, closed: bool) -> bool {
+        let Some(bay) = (self.substations.get_mut(&substation))
+            .and_then(|s| s.bays.iter_mut().find(|b| b.id == bay))
+        else {
+            return false;
+        };
+        if bay.breaker != closed {
+            bay.breaker = closed;
+            self.connections += 1;
+        }
+        true
+    }
+}
+
+pub fn length(route: &[Point]) -> f64 {
+    route.windows(2).map(|w| distance(w[0], w[1])).sum()
+}

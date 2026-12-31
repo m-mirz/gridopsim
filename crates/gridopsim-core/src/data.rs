@@ -1,0 +1,153 @@
+//! The game's numbers, all from one file: `data/game.json`.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Data {
+    pub time: TimeData,
+    pub gas: GasData,
+    pub physics: PhysicsData,
+    /// Voltage levels by name.
+    pub levels: BTreeMap<String, Level>,
+    pub line_types: BTreeMap<String, LineType>,
+    pub substation: SubstationData,
+    pub island: IslandData,
+    /// The substations there from the start, each with the plant or consumer at it.
+    pub sites: Vec<Site>,
+    /// Names for the player's substations, in the order they are given out.
+    pub substation_names: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimeData {
+    pub tick_minutes: u32,
+    /// Game minutes in a second of play, at normal speed.
+    pub minutes_per_second: f64,
+    /// How many days of each month are played.
+    pub days_per_month: u32,
+    /// The month the game starts in, 1 to 12. Gas is delivered at its start, every year.
+    pub first_month: u32,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GasData {
+    /// A full delivery, GWh of gas.
+    pub delivery_gwh: f64,
+    /// Each year's share of a full delivery. None after the last.
+    pub deliveries: Vec<f64>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PhysicsData {
+    pub frequency_hz: f64,
+    /// What plants hold at their busbar, per unit of the level's voltage.
+    pub plant_voltage_pu: f64,
+    /// Below this, the player is warned.
+    pub low_voltage_pu: f64,
+    /// An island where a consumer's voltage would be lower than this sheds load, as undervoltage
+    /// relays do.
+    pub shed_below_pu: f64,
+    /// How closely the plants' schedule has to match consumption and losses.
+    pub loss_tolerance_mw: f64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Level {
+    pub kv: f64,
+    /// The type of the lines built at this level, a key of [`Data::line_types`].
+    pub line: String,
+}
+
+/// An overhead line's values per circuit and kilometre.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LineType {
+    pub name: String,
+    pub r_ohm_per_km: f64,
+    pub x_ohm_per_km: f64,
+    pub c_nf_per_km: f64,
+    /// The current it may carry for good.
+    pub rating_a: f64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SubstationData {
+    /// The level the player's substations are at.
+    pub level: String,
+    /// Busbars per substation, joined by a coupler where there are two.
+    pub busbars: usize,
+    /// How far substations have to be apart.
+    pub min_distance_km: f64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IslandData {
+    pub radius_km: f64,
+    /// Corners of the coast.
+    pub vertices: usize,
+    /// How far the coast leaves a circle, as a share of the radius.
+    pub roughness: f64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Site {
+    pub name: String,
+    pub level: String,
+    /// From the island's centre, clockwise from north.
+    pub bearing_deg: f64,
+    /// 0 is the centre, 1 is the coast.
+    pub from_centre: f64,
+    pub plant: Option<PlantData>,
+    pub consumer: Option<ConsumerData>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlantData {
+    pub name: String,
+    pub p_max_mw: f64,
+    /// Electricity out per gas in.
+    pub efficiency: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConsumerKind {
+    Town,
+    Factory,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConsumerData {
+    pub kind: ConsumerKind,
+    pub name: String,
+    pub p_mw: f64,
+    /// Inductive.
+    pub power_factor: f64,
+    /// The 20 kV feeders it is supplied by, of equal load. Load is shed by opening them.
+    pub feeders: u32,
+    /// 1 is shed last.
+    pub priority: u32,
+}
+
+impl Data {
+    /// The game's own numbers.
+    pub fn standard() -> Self {
+        serde_json::from_str(include_str!("../data/game.json")).expect("data/game.json is valid")
+    }
+
+    pub fn line_type_at(&self, level: &str) -> &LineType {
+        &self.line_types[&self.levels[level].line]
+    }
+}

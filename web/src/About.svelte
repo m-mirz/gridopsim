@@ -1,0 +1,55 @@
+<script lang="ts">
+  let dialog: HTMLDialogElement;
+  export const open = () => dialog.showModal();
+</script>
+
+<dialog bind:this={dialog} aria-labelledby="about-title">
+  <h2 id="about-title">What is calculated, and what is not</h2>
+  <p>
+    Every tick of 15 minutes, and after every action, the island is solved as an AC power flow by
+    <a href="https://github.com/m-mirz/gridoxide">gridoxide</a>: voltages, active and reactive flows, currents and losses.
+    Each substation is a double busbar with a coupler, breakers and disconnectors.
+  </p>
+  <p>Not in the game yet:</p>
+  <ul>
+    <li>Overloaded lines stay in service. They will trip once protection is in.</li>
+    <li>Demand is constant, with no daily or seasonal curve.</li>
+    <li>Consumers are connected at 110 kV, with no 110/20 kV transformer. Their feeders only divide the load for shedding.</li>
+    <li>Building is free and takes no time.</li>
+    <li>The gas plant has no minimum output, no reactive limits and no start-up time.</li>
+  </ul>
+  <p>
+    Left out on purpose: frequency and everything faster than steady state. Load is shed where the plants cannot cover it, where
+    a consumer's voltage would be below 0.80 pu, and where the power flow has no solution. Below 0.90 pu there is a warning.
+    Whole feeders are opened, least important consumer first, and closed again as soon as the grid can carry them. A month is played as two days.
+  </p>
+  <p><a href="{import.meta.env.BASE_URL}third-party-licenses.txt">Licences of the software in this page</a></p>
+  <form method="dialog"><button class="button">Close</button></form>
+</dialog>
+
+<style>
+  dialog {
+    max-width: 560px;
+    padding: 22px 26px;
+    border: 0;
+    border-radius: 8px;
+    color: var(--ink);
+  }
+
+  dialog::backdrop {
+    background: rgb(23 48 58 / 0.4);
+  }
+
+  dialog > * + * {
+    margin-top: 10px;
+  }
+
+  ul {
+    padding-left: 20px;
+    margin-bottom: 0;
+  }
+
+  a {
+    color: inherit;
+  }
+</style>

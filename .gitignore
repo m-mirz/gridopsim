@@ -1,0 +1,8 @@
+/target
+node_modules
+/web/dist
+/web/src/wasm
+/web/bench-wasm
+/web/test-results
+/web/playwright-report
+/web/public/third-party-licenses.txt
