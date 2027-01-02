@@ -7,6 +7,10 @@ use gridopsim_core::snapshot::Supply;
 use gridopsim_core::world::Id;
 use gridopsim_core::{Command, Data, Game, Refusal, Snapshot};
 
+/// As long as nothing is overloaded.
+const TICKS_PER_DAY: u64 = 96;
+const TICKS_PER_YEAR: u64 = 24 * TICKS_PER_DAY;
+
 /// The game's numbers, without the consumers that appear later.
 fn only_the_first() -> Data {
     let mut data = Data::standard();
@@ -179,7 +183,7 @@ fn the_gas_runs_out_and_the_next_delivery_brings_the_lights_back() {
     game.apply(line(plant, town)).unwrap();
     game.apply(line(plant, factory)).unwrap();
     let forecast = game.snapshot().gas.empty_on.unwrap();
-    let year = game.data().time.ticks_per_year();
+    let year = TICKS_PER_YEAR;
     let mut empty = None;
     for _ in 0..year {
         game.tick();
@@ -200,7 +204,7 @@ fn the_gas_runs_out_and_the_next_delivery_brings_the_lights_back() {
 #[test]
 fn deliveries_end_after_the_last_year() {
     let mut game = game();
-    for _ in 0..6 * game.data().time.ticks_per_year() {
+    for _ in 0..6 * TICKS_PER_YEAR {
         game.tick();
     }
     let gas = game.snapshot().gas;
@@ -474,7 +478,7 @@ fn a_year_of_changing_demand_is_as_forecast_and_makes_no_noise() {
     let forecast = game.snapshot().gas;
     assert_eq!(forecast.empty_on, None);
     let mut served = Vec::new();
-    for _ in 1..game.data().time.ticks_per_year() {
+    for _ in 1..TICKS_PER_YEAR {
         game.tick();
         check(&game);
         assert_eq!(supplies(&game.snapshot()), [Supply::Full; 2]);
@@ -496,8 +500,8 @@ fn a_year_of_changing_demand_is_as_forecast_and_makes_no_noise() {
 }
 
 fn run_to(game: &mut Game, year: u32, month: u32) {
-    let tick = (game.data().time).start_of(Month { year, month });
-    while game.world().tick < tick {
+    let then = (game.data().time).start_of(Month { year, month });
+    while game.world().now < then {
         game.tick();
     }
 }
@@ -552,7 +556,7 @@ fn the_first_delivery_lasts_a_year_for_everyone() {
     let mut game = Game::new(Data::standard(), 1);
     let plant = at(&game, "Port Meridian");
     let mut connected = 0;
-    for _ in 1..game.data().time.ticks_per_year() {
+    for _ in 1..TICKS_PER_YEAR {
         let all: Vec<Id> = (game.world().consumers.values())
             .map(|c| c.substation)
             .collect();
@@ -565,7 +569,6 @@ fn the_first_delivery_lasts_a_year_for_everyone() {
     let snapshot = game.snapshot();
     assert_eq!(supplies(&snapshot), [Supply::Full; 4]);
     assert_eq!(snapshot.energy.not_served_mwh, 0.0);
-    println!("{:.2} GWh left", snapshot.gas.stock_gwh);
     assert!((0.5..10.0).contains(&snapshot.gas.stock_gwh));
 }
 
@@ -584,7 +587,7 @@ fn a_strain_that_comes_back_every_day_is_told_once() {
     let mut days_low = 0;
     for _ in 0..10 {
         let mut lowest = f64::MAX;
-        for _ in 0..game.data().time.ticks_per_day() {
+        for _ in 0..TICKS_PER_DAY {
             game.tick();
             lowest = lowest.min(game.solution().voltages[&town]);
         }
@@ -596,6 +599,104 @@ fn a_strain_that_comes_back_every_day_is_told_once() {
     // After a change to the grid that does not help, it is told again.
     game.apply(Command::BuildSubstation { at: [0.0, 0.0] })
         .unwrap();
-    (0..game.data().time.ticks_per_day()).for_each(|_| game.tick());
+    (0..TICKS_PER_DAY).for_each(|_| game.tick());
     assert_eq!(warnings(&game), 2);
+}
+
+/// A town near the plant on two circuits, each of which could not carry it alone.
+fn two_circuits() -> (Game, [Id; 2]) {
+    let mut data = steady();
+    data.sites[0].plant.as_mut().unwrap().p_max_mw = 400.0;
+    let (bearing_deg, from_centre) = (data.sites[0].bearing_deg, 0.6);
+    let town = &mut data.sites[1];
+    (town.bearing_deg, town.from_centre) = (bearing_deg, from_centre);
+    town.consumer.as_mut().unwrap().peak_mw = 160.0;
+    let mut game = Game::new(data, 1);
+    let [plant, town, _] = sites(&game);
+    game.apply(line(plant, town)).unwrap();
+    game.apply(line(plant, town)).unwrap();
+    (0..8).for_each(|_| game.tick());
+    let lines: Vec<Id> = game.world().lines.keys().copied().collect();
+    (game, [lines[0], lines[1]])
+}
+
+#[test]
+fn an_overloaded_line_slows_the_clock_and_trips_in_time() {
+    let (mut game, [first, second]) = two_circuits();
+    assert!(!game.incident());
+    assert_eq!(game.seconds_to_tick(), 1.25);
+    // After two hours at the same load, its heat is the square of that.
+    let (heat, loading) = (
+        game.world().lines[&second].heat,
+        game.solution().lines[&second].loading,
+    );
+    assert!((heat - loading * loading).abs() < 0.001);
+
+    game.apply(Command::SwitchLine {
+        id: first,
+        closed: false,
+    })
+    .unwrap();
+    assert!(game.incident());
+    assert_eq!(game.seconds_to_tick(), 1.0);
+    let left = game.minutes_to_trip(second).unwrap();
+    assert!(left > 1.0 && left < 15.0, "{left} min");
+    let start = game.world().now;
+    while game.incident() {
+        game.tick();
+        check(&game);
+    }
+    let took = (game.world().now - start) as f64 / 60.0;
+    assert!(
+        (left..left + 0.2501).contains(&took),
+        "{took} of {left} min"
+    );
+    let of = &game.snapshot().lines[1];
+    assert!(of.tripped.unwrap() > 1.0 && of.closed == [false; 2] && of.flow.is_none());
+    assert_eq!(game.snapshot().lines[0].tripped, None);
+    assert_eq!(supplies(&game.snapshot())[0], Supply::Dark);
+    let last: Vec<&str> = game.events().map(|e| e.text.as_str()).collect();
+    let last = &last[last.len() - 3..];
+    assert!(last[0].contains("is overloaded, 1"), "{last:?}");
+    assert!(last[1].starts_with("Port Meridian – Eastvale 2 tripped: too hot at 1"));
+    assert_eq!(last[2], "Eastvale is without power");
+
+    // Ticks are whole quarters of an hour again.
+    game.tick();
+    assert_eq!(game.world().now % 900, 0);
+}
+
+#[test]
+fn help_in_time_keeps_a_line_in_service() {
+    let (mut game, [first, second]) = two_circuits();
+    let switch = |closed| Command::SwitchLine { id: first, closed };
+    game.apply(switch(false)).unwrap();
+    (0..8).for_each(|_| game.tick());
+    let hot = game.world().lines[&second].heat;
+    game.apply(switch(true)).unwrap();
+    assert!(!game.incident());
+    (0..8).for_each(|_| game.tick());
+    assert!(game.world().lines[&second].heat < hot);
+    assert_eq!(supplies(&game.snapshot())[0], Supply::Full);
+}
+
+/// Closed again at once, it is still hot, and has hardly any time.
+#[test]
+fn a_tripped_line_stays_hot_for_a_while() {
+    let (mut game, [first, second]) = two_circuits();
+    let switch = |id, closed| Command::SwitchLine { id, closed };
+    game.apply(switch(first, false)).unwrap();
+    while game.incident() {
+        game.tick();
+    }
+    game.apply(switch(second, true)).unwrap();
+    assert_eq!(game.world().lines[&second].tripped, None);
+    assert!(game.minutes_to_trip(second).unwrap() < 0.1);
+    game.tick();
+    assert!(game.world().lines[&second].tripped.is_some());
+    // Both together carry it.
+    game.apply(switch(first, true)).unwrap();
+    game.apply(switch(second, true)).unwrap();
+    assert!(!game.incident());
+    assert_eq!(supplies(&game.snapshot())[0], Supply::Full);
 }

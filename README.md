@@ -5,7 +5,8 @@ is delivered once a year, less each time. It is made for people who know power s
 AC power flow by [gridoxide](https://github.com/m-mirz/gridoxide).
 
 So far you can draw 110 kV lines, connect towns and factories whose demand follows the day and the
-season and grows from year to year, and watch the gas run out. "About the model" in the game lists what is calculated and what is not.
+season and grows from year to year, and watch the gas run out.
+Overloaded lines heat up and trip, and the clock slows down while there is time to act. "About the model" in the game lists what is calculated and what is not.
 
 ## Play
 
@@ -13,7 +14,8 @@ season and grows from year to year, and watch the gas run out. "About the model"
   substation ends the line. Backspace takes back a bend, Escape or a right click gives the line up.
 - **Tools:** 1 selects, 2 draws lines by clicking, 3 places substations.
 - **Map:** drag to move, wheel or + and - to zoom, F for the whole island.
-- **Clock:** Space pauses. The game starts paused, and stands still in a hidden tab.
+- **Clock:** Space pauses. The game starts paused, and stands still in a hidden tab. An overload brings it
+  down to normal speed, and to 15 s a second instead of 12 min. When a line trips, it stops.
 - **Island:** `?island=7` in the address chooses one. The same number is the same island.
 
 ## Develop

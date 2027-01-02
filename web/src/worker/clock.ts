@@ -1,18 +1,22 @@
-/** Most ticks at once: after a pause of the browser's, time is lost rather than caught up. */
-const MOST = 8;
-
-/** How many ticks are due, at a speed. */
+/** Play time at a speed, spent on ticks that may each take a different time. */
 export class Clock {
   speed = 0;
   private owed = 0;
 
-  constructor(private readonly secondsPerTick: number) {}
-
   /** Lets `seconds` of play pass. */
-  pass(seconds: number): number {
-    this.owed += (seconds * this.speed) / this.secondsPerTick;
-    const due = Math.floor(this.owed);
-    this.owed = due > MOST ? 0 : this.owed - due;
-    return Math.min(due, MOST);
+  pass(seconds: number) {
+    this.owed += seconds * this.speed;
+  }
+
+  /** Whether a tick of this length is due, which is then spent. */
+  take(seconds: number): boolean {
+    if (this.owed < seconds) return false;
+    this.owed -= seconds;
+    return true;
+  }
+
+  /** Drops what is left over. */
+  forget() {
+    this.owed = 0;
   }
 }

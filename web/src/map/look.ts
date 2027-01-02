@@ -15,14 +15,16 @@ export const COLOURS = {
   high: '#d07a00',
   over: '#c8201a',
   off: '#8a9296',
+  tripped: '#c8201a',
 };
 
 /** Loading from which a line is shown as nearly full. */
 export const HIGH = 0.8;
 
-export type Load = 'normal' | 'high' | 'over' | 'off';
+export type Load = 'normal' | 'high' | 'over' | 'off' | 'tripped';
 
 export function loadOf(line: Line): Load {
+  if (line.tripped !== null) return 'tripped';
   if (!line.flow) return 'off';
   if (line.flow.loading > 1) return 'over';
   return line.flow.loading >= HIGH ? 'high' : 'normal';

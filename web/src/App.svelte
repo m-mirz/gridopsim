@@ -2,6 +2,7 @@
   import About from './About.svelte';
   import { monthOf, num, timeOf } from './format';
   import Gas from './Gas.svelte';
+  import Incident from './Incident.svelte';
   import Inspector from './Inspector.svelte';
   import MapView, { type Selection, type Tool } from './map/MapView.svelte';
   import { Client, type WorkerLike } from './worker/client';
@@ -35,6 +36,18 @@
 
   const client = new Client(new Worker(new URL('./worker/worker.ts', import.meta.url), { type: 'module' }) as WorkerLike, {
     snapshot: (s, took) => {
+      // A trip stops the clock, so that there is time to see what happened.
+      const open = (of: Snapshot | null) => of?.lines.filter((l) => l.tripped !== null).map((l) => l.id) ?? [];
+      const before = open(snapshot);
+      if (open(s).some((id) => !before.includes(id))) {
+        resumed = 1;
+        run(0);
+      }
+      // An incident starts at normal speed, and so does what comes after it.
+      if (s.incident && !snapshot?.incident) {
+        resumed = 1;
+        if (speed > 1) run(1);
+      }
       snapshot = s;
       ms = took;
     },
@@ -109,9 +122,9 @@
   />
 
   <div class="top panel">
-    <div class="date" data-testid="date">
-      <strong>{monthOf(snapshot.date)}, year {snapshot.date.year}</strong>
-      <span>day {snapshot.date.day} of 2, {timeOf(snapshot.date)}</span>
+    <div class="date" data-testid="date" title="Each month is played as two days">
+      <strong>{snapshot.date.day === 1 ? 'Early' : 'Late'} {monthOf(snapshot.date)}</strong>
+      <span>year {snapshot.date.year}, {timeOf(snapshot.date)}</span>
     </div>
     <div class="group" role="group" aria-label="Speed">
       {#each SPEEDS as s (s.speed)}
@@ -137,6 +150,7 @@
     {/each}
   </ol>
 
+  <Incident {snapshot} paused={speed === 0} bind:selection {apply} />
   {#if waiting}
     <p class="hint panel">Drag from Port Meridian to a consumer to build a 110 kV line. Let go over land to add a bend.</p>
   {/if}

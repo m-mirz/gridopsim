@@ -14,8 +14,11 @@ export interface GameDate {
 }
 
 export interface Snapshot {
-  tick: number;
+  /** Seconds since the start. */
+  now: number;
   date: GameDate;
+  /** Whether a line is overloaded, and the clock slow. */
+  incident: boolean;
   gas: {
     stock_gwh: number;
     burn_mw: number;
@@ -85,12 +88,18 @@ export interface Line {
   length_km: number;
   rating_a: number;
   closed: [boolean, boolean];
+  /** The loading its protection opened it at, if it is open since. */
+  tripped: number | null;
+  /** The conductor's temperature rise as a share of the permissible one. */
+  heat: number;
+  /** If it is overloaded. */
+  minutes_to_trip: number | null;
   flow: { p: Pair; q: Pair; amps: number; loading: number; losses: number } | null;
 }
 
 export interface GameEvent {
   id: number;
-  tick: number;
+  at: number;
   tone: 'good' | 'info' | 'warning' | 'alarm';
   text: string;
 }

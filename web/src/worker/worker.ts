@@ -20,7 +20,7 @@ function answer(request: Request): unknown {
   if (request.kind === 'start') {
     game?.free();
     game = new Game(request.seed);
-    clock = new Clock(game.secondsPerTick());
+    clock = new Clock();
     show(game);
     return JSON.parse(game.coast());
   }
@@ -59,15 +59,21 @@ onmessage = async ({ data }: MessageEvent<Request>) => {
 };
 
 const EVERY_MS = 20;
+/** Most ticks at once: after a pause of the browser's, time is lost rather than caught up. */
+const MOST = 8;
 let last = performance.now();
 const timer = setInterval(() => {
   const now = performance.now();
-  const due = clock?.pass((now - last) / 1000) ?? 0;
+  const passed = (now - last) / 1000;
   last = now;
-  if (!game || !due) return;
+  if (!game || !clock) return;
+  clock.pass(passed);
   try {
-    for (let i = 0; i < due; i++) game.tick();
-    ms = (performance.now() - now) / due;
+    let ticks = 0;
+    for (; ticks < MOST && clock.take(game.secondsToTick()); ticks++) game.tick();
+    if (!ticks) return;
+    if (ticks === MOST) clock.forget();
+    ms = (performance.now() - now) / ticks;
     show(game);
   } catch (error) {
     stop(error);

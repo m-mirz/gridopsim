@@ -173,11 +173,7 @@ impl Command {
             }
             Command::RemoveLine { id } => world.remove_line(id),
             Command::RemoveSubstation { id } => world.remove_substation(id),
-            Command::SwitchLine { id, closed } => {
-                for end in world.lines[&id].ends {
-                    world.set_breaker(end.substation, end.bay, closed);
-                }
-            }
+            Command::SwitchLine { id, closed } => world.switch_line(id, closed),
             Command::SetBreaker {
                 substation,
                 bay,

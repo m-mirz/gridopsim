@@ -26,13 +26,23 @@ pub struct Data {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TimeData {
-    pub tick_minutes: u32,
-    /// Game minutes in a second of play, at normal speed.
-    pub minutes_per_second: f64,
+    pub planning: Pace,
+    /// While a line is overloaded.
+    pub incident: Pace,
     /// How many days of each month are played.
     pub days_per_month: u32,
     /// The month the game starts in, 1 to 12. Gas is delivered at its start, every year.
     pub first_month: u32,
+}
+
+/// How the clock runs. An incident's tick has to go into a planning one without a rest.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pace {
+    /// Of game time.
+    pub tick_seconds: u64,
+    /// Seconds of game time in one of play, at normal speed.
+    pub speed: f64,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -77,6 +87,8 @@ pub struct LineType {
     pub c_nf_per_km: f64,
     /// The current it may carry for good.
     pub rating_a: f64,
+    /// The time constant at which its conductor warms and cools.
+    pub thermal_minutes: f64,
 }
 
 /// Demand over a day in midwinter and one in midsummer, as shares of the yearly peak at each full hour.
