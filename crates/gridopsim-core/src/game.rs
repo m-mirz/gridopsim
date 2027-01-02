@@ -41,7 +41,7 @@ pub enum Tone {
 
 /// How many events are kept.
 const EVENTS: usize = 50;
-const MWH_PER_GWH: f64 = 1000.0;
+pub(crate) const MWH_PER_GWH: f64 = 1000.0;
 
 impl Game {
     pub fn new(data: Data, seed: u64) -> Self {
@@ -107,6 +107,7 @@ impl Game {
         {
             self.deliver();
         }
+        self.world.update_demand(&self.data);
         self.solve();
     }
 
@@ -134,6 +135,43 @@ impl Game {
             .sum()
     }
 
+    /// What is left of the stock at the end of the year, MWh, and the tick at which it is empty, if it is
+    /// before. Each consumer keeps the share of its demand that it gets now, and the losses go with the
+    /// square of the power.
+    pub(crate) fn gas_forecast(&self) -> (f64, Option<u64>) {
+        let time = &self.data.time;
+        let year = time.ticks_per_year();
+        let end = self.world.tick - self.world.tick % year + year;
+        let burn = self.gas_burn_mw();
+        let shares: Vec<_> = (self.solution.consumers.iter())
+            .map(|(id, served)| {
+                let of = &self.world.consumers[id].data;
+                (of, f64::from(served.feeders) / f64::from(of.feeders))
+            })
+            .collect();
+        let served_at = |tick| -> f64 {
+            let served = shares
+                .iter()
+                .map(|(of, s)| s * of.demand_mw(&self.data, tick));
+            served.sum()
+        };
+        let now = served_at(self.world.tick);
+        let mut left = self.world.gas_mwh;
+        if now <= 0.0 || burn <= 0.0 {
+            return (left, None);
+        }
+        let losses = self.solution.losses_mw / now;
+        for tick in self.world.tick..end {
+            let of_now = served_at(tick) / now;
+            left -=
+                burn * of_now * (1.0 + losses * of_now) / (1.0 + losses) * time.hours_per_tick();
+            if left <= 0.0 {
+                return (0.0, Some(tick + 1));
+            }
+        }
+        (left, None)
+    }
+
     /// The energy of the tick that passes. The last one before the stock is empty is served in full.
     fn count_energy(&mut self) {
         let hours = self.data.time.hours_per_tick();
@@ -143,10 +181,10 @@ impl Game {
         self.world.energy.gas_burnt_mwh += burnt;
         self.world.energy.losses_mwh += self.solution.losses_mw * hours;
         for (id, consumer) in &self.world.consumers {
-            let served = self.solution.consumers.get(id).copied().unwrap_or(0.0);
+            let served = self.solution.consumers.get(id).map_or(0.0, |s| s.mw);
             self.world.energy.served_mwh += served * hours;
             if consumer.connected {
-                self.world.energy.not_served_mwh += (consumer.data.p_mw - served) * hours;
+                self.world.energy.not_served_mwh += (consumer.demand_mw - served) * hours;
             }
         }
         if had_gas && self.world.gas_mwh <= 0.0 {
@@ -162,7 +200,7 @@ impl Game {
         for (id, consumer) in &mut self.world.consumers {
             let was = Supply::of(consumer, before.consumers.get(id).copied());
             let gets = self.solution.consumers.get(id).copied();
-            consumer.connected |= gets.is_some_and(|p| p > 0.0);
+            consumer.connected |= gets.is_some_and(|s| s.feeders > 0);
             let is = Supply::of(consumer, gets);
             let name = &consumer.data.name;
             if was == is {

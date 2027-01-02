@@ -6,8 +6,20 @@ use gridopsim_core::snapshot::Supply;
 use gridopsim_core::world::Id;
 use gridopsim_core::{Command, Data, Game, Refusal, Snapshot};
 
+/// The game's numbers, but consumers that always want their peak.
+fn steady() -> Data {
+    let mut data = Data::standard();
+    for profile in data.profiles.values_mut() {
+        (profile.winter, profile.summer) = ([1.0; 24], [1.0; 24]);
+    }
+    for consumer in data.sites.iter_mut().filter_map(|s| s.consumer.as_mut()) {
+        consumer.growth_per_year = 0.0;
+    }
+    data
+}
+
 fn game() -> Game {
-    Game::new(Data::standard(), 1)
+    Game::new(steady(), 1)
 }
 
 fn at(game: &Game, name: &str) -> Id {
@@ -158,21 +170,18 @@ fn the_gas_runs_out_and_the_next_delivery_brings_the_lights_back() {
     let [plant, town, factory] = sites(&game);
     game.apply(line(plant, town)).unwrap();
     game.apply(line(plant, factory)).unwrap();
-    let forecast = game.snapshot().gas.days_left.unwrap();
+    let forecast = game.snapshot().gas.empty_on.unwrap();
     let year = game.data().time.ticks_per_year();
     let mut empty = None;
     for _ in 0..year {
         game.tick();
         if empty.is_none() && game.snapshot().gas.stock_gwh == 0.0 {
-            empty = Some(game.world().tick as f64 / 96.0);
+            empty = Some(game.snapshot().date);
             assert_eq!(supplies(&game.snapshot()), [Supply::Dark; 2]);
         }
     }
     let empty = empty.expect("a full delivery does not last a year");
-    assert!(
-        (empty - forecast).abs() < 0.1,
-        "{empty} days, forecast {forecast}"
-    );
+    assert_eq!(empty, forecast);
     let snapshot = game.snapshot();
     assert_eq!((snapshot.date.year, snapshot.date.month), (2, 10));
     assert_eq!(supplies(&snapshot), [Supply::Full; 2]);
@@ -193,7 +202,7 @@ fn deliveries_end_after_the_last_year() {
 
 #[test]
 fn what_a_plant_cannot_cover_is_shed_by_priority() {
-    let mut data = Data::standard();
+    let mut data = steady();
     data.sites[0].plant.as_mut().unwrap().p_max_mw = 80.0;
     let mut game = Game::new(data, 1);
     let [plant, town, factory] = sites(&game);
@@ -212,9 +221,9 @@ fn what_a_plant_cannot_cover_is_shed_by_priority() {
 /// Far more than a line can carry: no solution of the power flow, so load goes until there is one.
 #[test]
 fn a_grid_without_a_solution_sheds_load() {
-    let mut data = Data::standard();
+    let mut data = steady();
     data.sites[0].plant.as_mut().unwrap().p_max_mw = 5000.0;
-    data.sites[1].consumer.as_mut().unwrap().p_mw = 800.0;
+    data.sites[1].consumer.as_mut().unwrap().peak_mw = 800.0;
     let mut game = Game::new(data, 1);
     let [plant, town, _] = sites(&game);
     game.apply(line(plant, town)).unwrap();
@@ -261,11 +270,11 @@ fn a_long_way_first_ends_in_undervoltage() {
 /// However the number of feeders to open is searched for, one fewer must not do.
 #[test]
 fn no_feeder_is_opened_that_need_not_be() {
-    let served = |feeders: u32, p_mw: f64| {
-        let mut data = Data::standard();
+    let served = |feeders: u32, peak_mw: f64| {
+        let mut data = steady();
         data.sites[0].plant.as_mut().unwrap().p_max_mw = 5000.0;
         let town = data.sites[1].consumer.as_mut().unwrap();
-        (town.p_mw, town.feeders) = (p_mw, feeders);
+        (town.peak_mw, town.feeders) = (peak_mw, feeders);
         let mut game = Game::new(data, 1);
         let [plant, town, _] = sites(&game);
         game.apply(line(plant, town)).unwrap();
@@ -286,13 +295,13 @@ fn no_feeder_is_opened_that_need_not_be() {
 /// The island with no solution must not take the other one down.
 #[test]
 fn an_island_that_collapses_leaves_the_other_alone() {
-    let mut data = Data::standard();
+    let mut data = steady();
     let mut second = data.sites[0].clone();
     second.name = "Second".into();
     second.bearing_deg = 300.0;
     data.sites.push(second);
     data.sites[0].plant.as_mut().unwrap().p_max_mw = 5000.0;
-    data.sites[1].consumer.as_mut().unwrap().p_mw = 3000.0;
+    data.sites[1].consumer.as_mut().unwrap().peak_mw = 3000.0;
     let mut game = Game::new(data, 1);
     let [plant, town, factory] = sites(&game);
     let second = at(&game, "Second");
@@ -305,7 +314,7 @@ fn an_island_that_collapses_leaves_the_other_alone() {
 
 #[test]
 fn plants_share_the_load_by_capacity() {
-    let mut data = Data::standard();
+    let mut data = steady();
     let mut second = data.sites[0].clone();
     second.name = "Second".into();
     second.bearing_deg = 300.0;
@@ -418,7 +427,7 @@ fn random_games_hold_together_and_repeat() {
         // Now and then more than one line can carry.
         for site in &mut data.sites {
             if let Some(consumer) = &mut site.consumer {
-                consumer.p_mw *= rng.between(0.5, 6.0);
+                consumer.peak_mw *= rng.between(0.5, 6.0);
             }
         }
         data.sites[0].plant.as_mut().unwrap().p_max_mw = rng.between(50.0, 900.0);
@@ -435,4 +444,45 @@ fn random_games_hold_together_and_repeat() {
     for seed in 0..6 {
         assert_eq!(play(seed), play(seed), "seed {seed}");
     }
+}
+
+/// With demand as it is in the game, and both consumers supplied all along.
+#[test]
+fn a_year_of_changing_demand_is_as_forecast_and_makes_no_noise() {
+    let mut game = Game::new(Data::standard(), 1);
+    let [plant, town, factory] = sites(&game);
+    for to in [town, factory] {
+        game.apply(line(plant, to)).unwrap();
+        game.apply(line(plant, to)).unwrap();
+    }
+    let peak = |game: &Game| {
+        game.world()
+            .consumers
+            .values()
+            .map(|c| c.peak_mw)
+            .sum::<f64>()
+    };
+    let (first_peak, events) = (peak(&game), game.events().count());
+    let forecast = game.snapshot().gas;
+    assert_eq!(forecast.empty_on, None);
+    let mut served = Vec::new();
+    for _ in 1..game.data().time.ticks_per_year() {
+        game.tick();
+        check(&game);
+        assert_eq!(supplies(&game.snapshot()), [Supply::Full; 2]);
+        served.push(game.snapshot().balance.served);
+    }
+    let most = served.iter().copied().fold(0.0, f64::max);
+    let least = served.iter().copied().fold(f64::MAX, f64::min);
+    assert!(most <= first_peak && most > 0.95 * first_peak, "{most} MW");
+    assert!(least < 0.6 * most, "{least} MW, {most} MW");
+    assert_eq!(game.events().count(), events);
+    let left = game.snapshot().gas.stock_gwh;
+    assert!(
+        (left - forecast.left_gwh).abs() < 1.0,
+        "{left} GWh, {forecast:?}"
+    );
+    assert_eq!(game.snapshot().energy.not_served_mwh, 0.0);
+    game.tick();
+    assert!(peak(&game) > 1.02 * first_peak);
 }

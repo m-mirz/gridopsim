@@ -10,10 +10,14 @@
     <a href="https://github.com/m-mirz/gridoxide">gridoxide</a>: voltages, active and reactive flows, currents and losses.
     Each substation is a double busbar with a coupler, breakers and disconnectors.
   </p>
+  <p>
+    Demand follows a curve over the day, mixed from a midwinter and a midsummer day by the time of year, and each consumer grows
+    by a fixed rate every year. All days are working days, and demand does not depend on temperature or voltage. The gas forecast
+    follows the same curves, for the consumers supplied now.
+  </p>
   <p>Not in the game yet:</p>
   <ul>
     <li>Overloaded lines stay in service. They will trip once protection is in.</li>
-    <li>Demand is constant, with no daily or seasonal curve.</li>
     <li>Consumers are connected at 110 kV, with no 110/20 kV transformer. Their feeders only divide the load for shedding.</li>
     <li>Building is free and takes no time.</li>
     <li>The gas plant has no minimum output, no reactive limits and no start-up time.</li>

@@ -218,7 +218,7 @@
     const [consumer] = s.consumers;
     if (plant) return plant.runs ? `${num(plant.p)} of ${num(plant.p_max)} MW` : 'stopped: no gas';
     if (!consumer) return '';
-    return consumer.supply === 'waiting' ? `wants ${num(consumer.demand)} MW` : `${num(consumer.served)} of ${num(consumer.demand)} MW`;
+    return consumer.supply === 'waiting' ? `wants up to ${num(consumer.peak)} MW` : `${num(consumer.served)} of ${num(consumer.demand)} MW`;
   }
 </script>
 

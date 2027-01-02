@@ -4,7 +4,8 @@ A browser game: you operate an island power grid that starts with one gas plant 
 is delivered once a year, less each time. It is made for people who know power systems, and every tick is an
 AC power flow by [gridoxide](https://github.com/m-mirz/gridoxide).
 
-So far you can draw 110 kV lines, connect a town and a factory, and watch the gas run out. "About the model" in the game lists what is calculated and what is not.
+So far you can draw 110 kV lines, connect a town and a factory whose demand follows the day and the
+season and grows from year to year, and watch the gas run out. "About the model" in the game lists what is calculated and what is not.
 
 ## Play
 

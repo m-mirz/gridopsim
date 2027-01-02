@@ -13,6 +13,8 @@ pub struct Data {
     /// Voltage levels by name.
     pub levels: BTreeMap<String, Level>,
     pub line_types: BTreeMap<String, LineType>,
+    /// How demand runs over day and year, by name.
+    pub profiles: BTreeMap<String, Profile>,
     pub substation: SubstationData,
     pub island: IslandData,
     /// The substations there from the start, each with the plant or consumer at it.
@@ -77,6 +79,15 @@ pub struct LineType {
     pub rating_a: f64,
 }
 
+/// Demand over a day in midwinter and one in midsummer, as shares of the yearly peak at each full hour.
+/// The days between are a mix of the two.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Profile {
+    pub winter: [f64; 24],
+    pub summer: [f64; 24],
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SubstationData {
@@ -132,7 +143,12 @@ pub enum ConsumerKind {
 pub struct ConsumerData {
     pub kind: ConsumerKind,
     pub name: String,
-    pub p_mw: f64,
+    /// The most it wants in a year, at its size when the game starts.
+    pub peak_mw: f64,
+    /// A share of its size, compounding.
+    pub growth_per_year: f64,
+    /// A key of [`Data::profiles`].
+    pub profile: String,
     /// Inductive.
     pub power_factor: f64,
     /// The 20 kV feeders it is supplied by, of equal load. Load is shed by opening them.

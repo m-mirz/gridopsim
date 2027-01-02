@@ -44,8 +44,8 @@ pub struct Solution {
     pub lines: BTreeMap<Id, LineFlow>,
     /// By plant that runs: what it feeds in, MW and Mvar.
     pub plants: BTreeMap<Id, [f64; 2]>,
-    /// By consumer with supply: what it gets, MW.
-    pub consumers: BTreeMap<Id, f64>,
+    /// By consumer in an island with a running plant.
+    pub consumers: BTreeMap<Id, Served>,
     /// By consumer that gets less than it wants from an island with a running plant.
     pub shed: BTreeMap<Id, Cause>,
     pub losses_mw: f64,
@@ -53,6 +53,14 @@ pub struct Solution {
     pub solves: u32,
     /// What gridoxide said to a model it did not take: a mistake in this module.
     pub error: Option<String>,
+}
+
+/// What a consumer gets.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Served {
+    pub mw: f64,
+    /// How many of its feeders are closed.
+    pub feeders: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -102,7 +110,7 @@ struct Attempt {
     /// Why not all can be, if the grid is the reason.
     cause: Option<Cause>,
     corrections: u32,
-    served: Vec<(Id, f64)>,
+    served: Vec<(Id, Served)>,
     scheduled: f64,
     dark: bool,
 }
@@ -251,17 +259,19 @@ fn islands_of(world: &World, model: &Model) -> Vec<Island> {
 
 impl Attempt {
     /// What each consumer gets with this many feeders open: those shed first lose theirs first.
-    fn serve(&self, world: &World, island: &Island) -> Vec<(Id, f64)> {
+    fn serve(&self, world: &World, island: &Island) -> Vec<(Id, Served)> {
         let mut open = self.open;
         let served = island.consumers.iter().rev().map(|id| {
-            let of = &world.consumers[id].data;
-            let here = open.min(of.feeders);
+            let consumer = &world.consumers[id];
+            let all = consumer.data.feeders;
+            let here = open.min(all);
             open -= here;
-            let served = match here {
-                0 => of.p_mw,
-                _ => of.p_mw * f64::from(of.feeders - here) / f64::from(of.feeders),
+            let feeders = all - here;
+            let mw = match here {
+                0 => consumer.demand_mw,
+                _ => consumer.demand_mw * f64::from(feeders) / f64::from(all),
             };
-            (*id, served)
+            (*id, Served { mw, feeders })
         });
         served.collect()
     }
@@ -270,7 +280,7 @@ impl Attempt {
     fn schedule(&mut self, world: &World, island: &Island) {
         loop {
             self.served = self.serve(world, island);
-            let served: f64 = self.served.iter().map(|(_, p)| p).sum();
+            let served: f64 = self.served.iter().map(|(_, s)| s.mw).sum();
             self.scheduled = served + island.losses_mw;
             if self.scheduled <= self.capacity || self.open == self.feeders {
                 return;
@@ -433,8 +443,8 @@ impl Physics {
                 None => Cause::Capacity,
             };
             for id in &self.islands[attempt.island].consumers {
-                let gets = solution.consumers.get(id).copied().unwrap_or(0.0);
-                if gets < world.consumers[id].data.p_mw {
+                let gets = solution.consumers.get(id).copied().unwrap_or_default();
+                if gets.feeders < world.consumers[id].data.feeders {
                     solution.shed.insert(*id, cause);
                 }
             }
@@ -466,8 +476,8 @@ impl Physics {
                 let load = load.expect("a load per consumer");
                 let power_factor = world.consumers[id].data.power_factor;
                 load.in_service = on;
-                load.p = (*served).into();
-                load.q = (served * power_factor.acos().tan()).into();
+                load.p = served.mw.into();
+                load.q = (served.mw * power_factor.acos().tan()).into();
             }
         }
     }

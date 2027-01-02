@@ -28,6 +28,16 @@
       "rating_a": 680
     }
   },
+  "profiles": {
+    "households": {
+      "winter": [0.50, 0.45, 0.42, 0.41, 0.42, 0.48, 0.62, 0.76, 0.80, 0.79, 0.78, 0.80, 0.82, 0.78, 0.75, 0.75, 0.80, 0.92, 1.00, 0.98, 0.92, 0.82, 0.70, 0.58],
+      "summer": [0.38, 0.34, 0.32, 0.31, 0.32, 0.35, 0.44, 0.53, 0.57, 0.58, 0.59, 0.61, 0.62, 0.59, 0.56, 0.55, 0.56, 0.60, 0.63, 0.63, 0.62, 0.60, 0.53, 0.44]
+    },
+    "smelter": {
+      "winter": [0.94, 0.94, 0.94, 0.94, 0.94, 0.94, 0.97, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 0.98, 0.96, 0.96, 0.96, 0.96, 0.94, 0.94],
+      "summer": [0.94, 0.94, 0.94, 0.94, 0.94, 0.94, 0.97, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 0.98, 0.96, 0.96, 0.96, 0.96, 0.94, 0.94]
+    }
+  },
   "substation": { "level": "110", "busbars": 2, "min_distance_km": 3 },
   "island": { "radius_km": 50, "vertices": 180, "roughness": 0.2 },
   "sites": [
@@ -37,11 +47,17 @@
     },
     {
       "name": "Eastvale", "level": "110", "bearing_deg": 20, "from_centre": 0.5,
-      "consumer": { "kind": "town", "name": "Eastvale", "p_mw": 60, "power_factor": 0.97, "feeders": 10, "priority": 1 }
+      "consumer": {
+        "kind": "town", "name": "Eastvale", "peak_mw": 60, "growth_per_year": 0.08, "profile": "households",
+        "power_factor": 0.97, "feeders": 10, "priority": 1
+      }
     },
     {
       "name": "Norrholm", "level": "110", "bearing_deg": 120, "from_centre": 0.66,
-      "consumer": { "kind": "factory", "name": "Norrholm Smelter", "p_mw": 40, "power_factor": 0.92, "feeders": 4, "priority": 2 }
+      "consumer": {
+        "kind": "factory", "name": "Norrholm Smelter", "peak_mw": 40, "growth_per_year": 0.03, "profile": "smelter",
+        "power_factor": 0.92, "feeders": 4, "priority": 2
+      }
     }
   ],
   "substation_names": [

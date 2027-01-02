@@ -3,9 +3,9 @@
 use serde::Serialize;
 
 use crate::data::ConsumerKind;
-use crate::game::{Event, Game};
+use crate::game::{Event, Game, MWH_PER_GWH};
 use crate::island::Point;
-use crate::physics::{Cause, LineFlow};
+use crate::physics::{Cause, LineFlow, Served};
 use crate::time::Date;
 use crate::world::{Consumer, Energy, Id};
 
@@ -28,13 +28,12 @@ pub struct Gas {
     pub stock_gwh: f64,
     /// What the plants burn now, MW.
     pub burn_mw: f64,
-    /// How long the stock lasts at that. `None` if nothing is burnt.
-    pub days_left: Option<f64>,
-    /// When it is empty at that, deliveries aside.
+    /// What is left at the end of the year, before a delivery, if the consumers supplied now stay so.
+    pub left_gwh: f64,
+    /// When the stock is empty, if that is sooner.
     pub empty_on: Option<Date>,
     /// A full delivery, GWh.
     pub full_gwh: f64,
-    pub days_to_delivery: f64,
     /// Those still to come, GWh, the next one first.
     pub deliveries_gwh: Vec<f64>,
 }
@@ -85,6 +84,8 @@ pub struct ConsumerView {
     pub name: String,
     pub kind: ConsumerKind,
     pub demand: f64,
+    /// The most it wants this year.
+    pub peak: f64,
     pub served: f64,
     /// All it has, and those that are closed and have supply.
     pub feeders: u32,
@@ -105,12 +106,12 @@ pub enum Supply {
 }
 
 impl Supply {
-    /// Of a consumer that gets this many MW.
-    pub(crate) fn of(consumer: &Consumer, served: Option<f64>) -> Self {
+    /// Of a consumer that gets this.
+    pub(crate) fn of(consumer: &Consumer, served: Option<Served>) -> Self {
         match served {
             _ if !consumer.connected => Supply::Waiting,
-            Some(p) if p >= consumer.data.p_mw => Supply::Full,
-            Some(p) if p > 0.0 => Supply::Part,
+            Some(s) if s.feeders == consumer.data.feeders => Supply::Full,
+            Some(s) if s.feeders > 0 => Supply::Part,
             _ => Supply::Dark,
         }
     }
@@ -163,16 +164,13 @@ impl Snapshot {
         let date = time.date(world.tick);
 
         let burn_mw = game.gas_burn_mw();
-        let to_delivery = time.ticks_per_year() - world.tick % time.ticks_per_year();
-        let days_left = (burn_mw > 0.0).then_some(world.gas_mwh / burn_mw / 24.0);
-        let ticks_left = days_left.map(|days| (days * time.ticks_per_day() as f64) as u64);
+        let (left_mwh, empty_at) = game.gas_forecast();
         let gas = Gas {
-            stock_gwh: world.gas_mwh / 1000.0,
+            stock_gwh: world.gas_mwh / MWH_PER_GWH,
             burn_mw,
-            days_left,
-            empty_on: ticks_left.map(|ticks| time.date(world.tick + ticks)),
+            left_gwh: left_mwh / MWH_PER_GWH,
+            empty_on: empty_at.map(|tick| time.date(tick)),
             full_gwh: data.gas.delivery_gwh,
-            days_to_delivery: to_delivery as f64 / time.ticks_per_day() as f64,
             deliveries_gwh: (date.year + 1..=data.gas.deliveries.len() as u32)
                 .map(|year| game.delivery_gwh(year))
                 .collect(),
@@ -184,8 +182,8 @@ impl Snapshot {
             capacity: (solution.plants.keys())
                 .map(|id| world.plants[id].data.p_max_mw)
                 .sum(),
-            demand: connected.map(|c| c.data.p_mw).sum(),
-            served: solution.consumers.values().sum(),
+            demand: connected.map(|c| c.demand_mw).sum(),
+            served: solution.consumers.values().map(|s| s.mw).sum(),
             losses: solution.losses_mw,
         };
 
@@ -222,13 +220,11 @@ impl Snapshot {
                             id,
                             name: consumer.data.name.clone(),
                             kind: consumer.data.kind,
-                            demand: consumer.data.p_mw,
-                            served: served.unwrap_or(0.0),
+                            demand: consumer.demand_mw,
+                            peak: consumer.peak_mw,
+                            served: served.map_or(0.0, |s| s.mw),
                             feeders: consumer.data.feeders,
-                            feeders_on: served.map_or(0, |p| {
-                                let each = consumer.data.p_mw / f64::from(consumer.data.feeders);
-                                (p / each).round() as u32
-                            }),
+                            feeders_on: served.map_or(0, |s| s.feeders),
                             supply: Supply::of(consumer, served),
                             cause: solution.shed.get(&id).copied(),
                         }

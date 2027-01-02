@@ -105,6 +105,9 @@ pub struct Consumer {
     pub substation: Id,
     pub bay: Id,
     pub data: ConsumerData,
+    /// What it wants now, and the most it wants this year, MW.
+    pub demand_mw: f64,
+    pub peak_mw: f64,
     /// Whether it was ever supplied: what it lacks counts from then on.
     pub connected: bool,
 }
@@ -128,6 +131,7 @@ impl World {
         for site in &data.sites {
             world.add_site(data, site);
         }
+        world.update_demand(data);
         world
     }
 
@@ -155,9 +159,22 @@ impl World {
                 substation,
                 bay,
                 data,
+                demand_mw: 0.0,
+                peak_mw: 0.0,
                 connected: false,
             };
             self.consumers.insert(id, consumer);
+        }
+    }
+
+    /// Sets what the consumers want to that of the tick it is now.
+    pub(crate) fn update_demand(&mut self, data: &Data) {
+        let new_year = self.tick.is_multiple_of(data.time.ticks_per_year());
+        for consumer in self.consumers.values_mut() {
+            consumer.demand_mw = consumer.data.demand_mw(data, self.tick);
+            if new_year {
+                consumer.peak_mw = consumer.data.peak_of_year_mw(data, self.tick);
+            }
         }
     }
 
