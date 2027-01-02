@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
-  import { num } from '../format';
+  import { meur, num, percent } from '../format';
   import type { Command, Point, Quote, Snapshot, Substation } from '../worker/protocol';
   import { distance, distanceTo, lengthOf } from './geometry';
   import { SUPPLY } from './look';
@@ -217,6 +217,7 @@
     const [plant] = s.plants;
     const [consumer] = s.consumers;
     if (plant) return plant.runs ? `${num(plant.p)} of ${num(plant.p_max)} MW` : 'stopped: no gas';
+    if (s.works) return `being built: ${percent(s.works.built)}`;
     if (!consumer) return '';
     return consumer.supply === 'waiting' ? `wants up to ${num(consumer.peak)} MW` : `${num(consumer.served)} of ${num(consumer.demand)} MW`;
   }
@@ -261,6 +262,7 @@
     <div class={['quote', { refused: answer?.refusal }]} style:transform="translate({pointer[0] + 18}px, {pointer[1] + 18}px)" data-testid="quote">
       {#if draft}<strong>{num(length, 1)} km</strong>{/if}
       {answer?.refusal ?? (draft ? (target ? `to ${target.name}` : '') : 'Build a substation here')}
+      {#if answer?.cost_meur != null && answer.days !== null}<div>{meur(answer.cost_meur)}, {num(answer.days, 1)} days</div>{/if}
     </div>
   {/if}
   <div class="scale" style:width="{bar * view.scale}px">{bar} km</div>

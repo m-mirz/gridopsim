@@ -11,6 +11,7 @@ use serde::Serialize;
 use crate::data::{ConsumerData, Data, PlantData, Site};
 use crate::island::{Island, Point, distance};
 use crate::rng::Rng;
+use crate::time::DAY;
 
 /// Of a substation, bay, line, plant or consumer: never given twice in a game.
 pub type Id = u32;
@@ -28,6 +29,7 @@ pub struct World {
     pub gas_mwh: f64,
     /// MWh over the whole game.
     pub energy: Energy,
+    pub money: Money,
     next_id: Id,
     names_given: usize,
     connections: u64,
@@ -42,6 +44,39 @@ pub struct Energy {
     pub gas_burnt_mwh: f64,
 }
 
+/// Million euros.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct Money {
+    pub balance: f64,
+    /// Over the whole game.
+    pub earned: f64,
+    /// Over the whole game, less what was given back.
+    pub spent: f64,
+}
+
+/// What building something costs and how long it takes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Price {
+    pub meur: f64,
+    pub seconds: u64,
+}
+
+/// Something being built.
+#[derive(Clone, Copy, Debug)]
+pub struct Works {
+    pub start: u64,
+    pub ready: u64,
+    pub meur: f64,
+}
+
+impl Works {
+    /// What is given back if it is given up: the share not built yet.
+    pub fn refund(&self, now: u64) -> f64 {
+        let left = self.ready.saturating_sub(now) as f64;
+        self.meur * left / (self.ready - self.start) as f64
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Substation {
     pub name: String,
@@ -52,6 +87,8 @@ pub struct Substation {
     pub bays: Vec<Bay>,
     /// Whether the player built it, and may remove it.
     pub own: bool,
+    /// Until it is ready.
+    pub works: Option<Works>,
 }
 
 /// What connects to the busbars: a disconnector to each of them, a breaker, and then a disconnector
@@ -90,6 +127,8 @@ pub struct Line {
     pub heat: f64,
     /// The loading its protection opened it at, if it was not closed since.
     pub tripped: Option<f64>,
+    /// Until it is ready. Its breakers are open and stay so.
+    pub works: Option<Works>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -131,6 +170,10 @@ impl World {
             now: 0,
             gas_mwh: 0.0,
             energy: Energy::default(),
+            money: Money {
+                balance: data.money.start_meur,
+                ..Money::default()
+            },
             next_id: 1,
             names_given: 0,
             connections: 0,
@@ -237,7 +280,69 @@ impl World {
         let name = (data.substation_names.get(given))
             .cloned()
             .unwrap_or_else(|| format!("Substation {}", given + 1));
-        self.add_substation(data, name, at, &data.substation.level, true)
+        let price = Self::substation_price(data);
+        let id = self.add_substation(data, name, at, &data.substation.level, true);
+        let works = self.start(price, 0);
+        self.substations.get_mut(&id).expect("just added").works = works;
+        id
+    }
+
+    pub fn substation_price(data: &Data) -> Price {
+        Price {
+            meur: data.substation.cost_meur,
+            seconds: seconds_of(data.building.substation_days),
+        }
+    }
+
+    /// Of a line from a substation.
+    pub fn line_price(&self, data: &Data, from: Id, km: f64) -> Price {
+        let line_type = data.line_type_at(&self.substations[&from].level);
+        let building = &data.building;
+        Price {
+            meur: km * line_type.cost_meur_per_km + 2.0 * data.substation.bay_cost_meur,
+            seconds: seconds_of(building.line_days + km / building.line_km_per_day),
+        }
+    }
+
+    /// Pays for something, which is ready no sooner than `after`. `None` if that is at once.
+    fn start(&mut self, price: Price, after: u64) -> Option<Works> {
+        self.money.balance -= price.meur;
+        self.money.spent += price.meur;
+        let ready = after.max(self.now + price.seconds);
+        (ready > self.now).then_some(Works {
+            start: self.now,
+            ready,
+            meur: price.meur,
+        })
+    }
+
+    fn give_up(&mut self, works: Option<Works>) {
+        let refund = works.map_or(0.0, |works| works.refund(self.now));
+        self.money.balance += refund;
+        self.money.spent -= refund;
+    }
+
+    /// Takes into service what is ready by now, and returns the names.
+    pub(crate) fn finish(&mut self) -> Vec<String> {
+        let now = self.now;
+        let ready = |works: &Option<Works>| works.is_some_and(|w| w.ready <= now);
+        let mut names = Vec::new();
+        for substation in self.substations.values_mut() {
+            if ready(&substation.works) {
+                substation.works = None;
+                names.push(substation.name.clone());
+            }
+        }
+        let lines: Vec<Id> = (self.lines.iter())
+            .filter(|(_, line)| ready(&line.works))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in lines {
+            self.lines.get_mut(&id).expect("found").works = None;
+            self.switch_line(id, true);
+            names.push(self.line_name(&self.lines[&id]));
+        }
+        names
     }
 
     fn add_substation(
@@ -257,6 +362,7 @@ impl World {
             busbars,
             bays: Vec::new(),
             own,
+            works: None,
         };
         self.substations.insert(id, substation);
         if busbars == 2 {
@@ -301,6 +407,9 @@ impl World {
             substation,
             bay: self.add_bay(substation, BayKind::Line(id)),
         });
+        let price = self.line_price(data, from, length_km);
+        let after = [from, to].map(|id| self.substations[&id].works.map_or(0, |w| w.ready));
+        let works = self.start(price, after[0].max(after[1]));
         let line = Line {
             ends,
             bends,
@@ -309,8 +418,12 @@ impl World {
             circuit,
             heat: 0.0,
             tripped: None,
+            works,
         };
         self.lines.insert(id, line);
+        if works.is_some() {
+            self.switch_line(id, false);
+        }
         self.connections += 1;
         id
     }
@@ -337,6 +450,7 @@ impl World {
         let Some(line) = self.lines.remove(&id) else {
             return;
         };
+        self.give_up(line.works);
         for end in line.ends {
             if let Some(substation) = self.substations.get_mut(&end.substation) {
                 substation.bays.retain(|bay| bay.id != end.bay);
@@ -350,7 +464,8 @@ impl World {
         for line in self.lines_at(id) {
             self.remove_line(line);
         }
-        self.substations.remove(&id);
+        let works = self.substations.remove(&id).and_then(|s| s.works);
+        self.give_up(works);
         self.connections += 1;
     }
 
@@ -399,6 +514,10 @@ impl World {
         }
         true
     }
+}
+
+fn seconds_of(days: f64) -> u64 {
+    (days * DAY as f64).round() as u64
 }
 
 pub fn length(route: &[Point]) -> f64 {

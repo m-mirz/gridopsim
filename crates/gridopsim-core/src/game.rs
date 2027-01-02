@@ -108,7 +108,7 @@ impl Game {
 
     /// What there is to say of a line not finished yet.
     pub fn quote_route(&self, from: Id, over: &[Point]) -> Quote {
-        Quote::of_route(&self.world, from, over)
+        Quote::of_route(&self.world, &self.data, from, over)
     }
 
     /// Whether a line is overloaded: there is little time to act, so the clock runs slowly.
@@ -146,6 +146,11 @@ impl Game {
         self.heat_lines(seconds as f64 / 60.0);
         if next.is_multiple_of(self.data.time.year()) {
             self.deliver();
+        }
+        for name in self.world.finish() {
+            // Whether it helps is news.
+            self.strained.clear();
+            self.tell(Tone::Good, format!("{name} is in service"));
         }
         self.world.update_demand(&self.data);
         for id in self.world.add_sites(&self.data) {
@@ -215,6 +220,36 @@ impl Game {
             .sum()
     }
 
+    /// What the consumers will get at a later moment, MW, each the share of its demand that it gets now.
+    fn expected_served(&self) -> impl Fn(u64) -> f64 {
+        let shares: Vec<_> = (self.solution.consumers.iter())
+            .map(|(id, served)| {
+                let of = &self.world.consumers[id];
+                (of, f64::from(served.feeders) / f64::from(of.data.feeders))
+            })
+            .collect();
+        move |at| {
+            let served = (shares.iter())
+                .map(|(of, share)| share * of.data.demand_mw(&self.data, of.since, at));
+            served.sum()
+        }
+    }
+
+    /// The grid fee for energy, million euros.
+    fn fee_meur(&self, mwh: f64) -> f64 {
+        mwh * self.data.time.days_per_day() * self.data.money.fee_eur_per_mwh / 1e6
+    }
+
+    /// What the next month earns, million euros, if the consumers supplied now stay so.
+    pub(crate) fn income_forecast(&self) -> f64 {
+        let time = &self.data.time;
+        let served_at = self.expected_served();
+        let hours = time.planning.tick_seconds as f64 / 3600.0;
+        let end = self.world.now + u64::from(time.days_per_month) * DAY;
+        let ticks = (self.world.now..end).step_by(time.planning.tick_seconds as usize);
+        self.fee_meur(ticks.map(|at| served_at(at) * hours).sum())
+    }
+
     /// What is left of the stock at the end of the year, MWh, and when it is empty, if it is before.
     /// Each consumer keeps the share of its demand that it gets now, and the losses go with the
     /// square of the power.
@@ -223,17 +258,7 @@ impl Game {
         let start = self.world.now;
         let end = start - start % time.year() + time.year();
         let burn = self.gas_burn_mw();
-        let shares: Vec<_> = (self.solution.consumers.iter())
-            .map(|(id, served)| {
-                let of = &self.world.consumers[id];
-                (of, f64::from(served.feeders) / f64::from(of.data.feeders))
-            })
-            .collect();
-        let served_at = |at| -> f64 {
-            let served = (shares.iter())
-                .map(|(of, share)| share * of.data.demand_mw(&self.data, of.since, at));
-            served.sum()
-        };
+        let served_at = self.expected_served();
         let now = served_at(start);
         let mut left = self.world.gas_mwh;
         if now <= 0.0 || burn <= 0.0 {
@@ -254,13 +279,17 @@ impl Game {
         (left, None)
     }
 
-    /// The energy of the tick that passes. The last one before the stock is empty is served in full.
+    /// The energy of the tick that passes, and the money for it. The last one before the stock is empty is served in full.
     fn count_energy(&mut self, hours: f64) {
         let burnt = (self.gas_burn_mw() * hours).min(self.world.gas_mwh);
         let had_gas = self.world.gas_mwh > 0.0;
         self.world.gas_mwh -= burnt;
         self.world.energy.gas_burnt_mwh += burnt;
         self.world.energy.losses_mwh += self.solution.losses_mw * hours;
+        let served: f64 = self.solution.consumers.values().map(|s| s.mw).sum();
+        let fee = self.fee_meur(served * hours);
+        self.world.money.balance += fee;
+        self.world.money.earned += fee;
         for (id, consumer) in &self.world.consumers {
             let served = self.solution.consumers.get(id).map_or(0.0, |s| s.mw);
             self.world.energy.served_mwh += served * hours;

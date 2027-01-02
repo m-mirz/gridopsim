@@ -31,10 +31,21 @@ export interface Snapshot {
   };
   balance: { production: number; capacity: number; demand: number; served: number; losses: number };
   energy: { served_mwh: number; not_served_mwh: number; losses_mwh: number; gas_burnt_mwh: number };
+  /** Million euros. */
+  money: { balance: number; earned: number; spent: number; income_per_month: number };
   substations: Substation[];
   lines: Line[];
   events: GameEvent[];
   solves: number;
+}
+
+/** Something being built. */
+export interface Works {
+  ready_on: GameDate;
+  /** The share that is built. */
+  built: number;
+  /** What is given back if it is given up now, million euros. */
+  refund: number;
 }
 
 export interface Substation {
@@ -43,6 +54,8 @@ export interface Substation {
   at: Point;
   kv: number;
   own: boolean;
+  /** Until it is ready. */
+  works: Works | null;
   voltage: number | null;
   low_voltage: boolean;
   lines: number[];
@@ -88,6 +101,8 @@ export interface Line {
   length_km: number;
   rating_a: number;
   closed: [boolean, boolean];
+  /** Until it is ready. */
+  works: Works | null;
   /** The loading its protection opened it at, if it is open since. */
   tripped: number | null;
   /** The conductor's temperature rise as a share of the permissible one. */
@@ -114,6 +129,9 @@ export type Command =
 
 export interface Quote {
   length_km: number | null;
+  /** Million euros, and days as they are played. */
+  cost_meur: number | null;
+  days: number | null;
   refusal: string | null;
 }
 

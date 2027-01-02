@@ -13,6 +13,7 @@ Overloaded lines heat up and trip, and the clock slows down while there is time 
 - **Build a line:** drag from one substation to another. Letting go over land adds a bend; a click on a
   substation ends the line. Backspace takes back a bend, Escape or a right click gives the line up.
 - **Tools:** 1 selects, 2 draws lines by clicking, 3 places substations.
+- **Money:** lines and substations cost money and take time. Consumers pay a grid fee for what they get.
 - **Map:** drag to move, wheel or + and - to zoom, F for the whole island.
 - **Clock:** Space pauses. The game starts paused, and stands still in a hidden tab. An overload brings it
   down to normal speed, and to 15 s a second instead of 12 min. When a line trips, it stops.

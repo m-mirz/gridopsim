@@ -9,6 +9,8 @@
     "delivery_gwh": 95,
     "deliveries": [1.0, 0.75, 0.5, 0.25, 0.0]
   },
+  "money": { "start_meur": 70, "fee_eur_per_mwh": 40 },
+  "building": { "line_days": 0.25, "line_km_per_day": 80, "substation_days": 0.5 },
   "physics": {
     "frequency_hz": 50,
     "plant_voltage_pu": 1.05,
@@ -26,7 +28,8 @@
       "x_ohm_per_km": 0.39,
       "c_nf_per_km": 9.2,
       "rating_a": 680,
-      "thermal_minutes": 15
+      "thermal_minutes": 15,
+      "cost_meur_per_km": 0.4
     }
   },
   "profiles": {
@@ -43,7 +46,7 @@
       "summer": [0.94, 0.94, 0.94, 0.94, 0.94, 0.94, 0.97, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 0.98, 0.96, 0.96, 0.96, 0.96, 0.94, 0.94]
     }
   },
-  "substation": { "level": "110", "busbars": 2, "min_distance_km": 3 },
+  "substation": { "level": "110", "busbars": 2, "min_distance_km": 3, "cost_meur": 6, "bay_cost_meur": 1 },
   "island": { "radius_km": 50, "vertices": 180, "roughness": 0.2 },
   "sites": [
     {

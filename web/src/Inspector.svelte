@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { num, percent } from './format';
+  import { halfMonthOf, meur, num, percent, timeOf } from './format';
   import { CAUSE, SUPPLY } from './map/look';
   import type { Selection } from './map/MapView.svelte';
-  import type { Command, Snapshot } from './worker/protocol';
+  import type { Command, Snapshot, Works } from './worker/protocol';
 
   interface Props {
     snapshot: Snapshot;
@@ -18,6 +18,10 @@
   const balance = $derived(snapshot.balance);
 </script>
 
+{#snippet being_built(works: Works)}
+  <p>Being built: {percent(works.built)}. Ready in {halfMonthOf(works.ready_on)}, {timeOf(works.ready_on)}.</p>
+{/snippet}
+
 {#if substation}
   <header>
     <h2>{substation.name}</h2>
@@ -29,6 +33,7 @@
       {#if substation.voltage === null}none{:else}{num(substation.voltage * substation.kv, 1)} kV ({num(substation.voltage, 3)} pu){/if}
     </dd>
   </dl>
+  {#if substation.works}{@render being_built(substation.works)}{/if}
   {#each substation.plants as plant (plant.id)}
     <h3>{plant.name}</h3>
     <dl class="values">
@@ -63,7 +68,7 @@
         {#if l}
           <li>
             <button class="link" onclick={() => (selection = { kind: 'line', id })}>to {nameOf(l.from === substation.id ? l.to : l.from)}</button>
-            <span>{l.flow ? percent(l.flow.loading) : 'off'}</span>
+            <span>{l.works ? 'being built' : l.flow ? percent(l.flow.loading) : 'off'}</span>
           </li>
         {/if}
       {/each}
@@ -83,7 +88,10 @@
     <button class="button" onclick={() => (selection = null)}>Close</button>
   </header>
   <dl class="values">
-    {#if line.flow}
+    {#if line.works}
+      <dt>Rating</dt>
+      <dd>{num(line.rating_a)} A</dd>
+    {:else if line.flow}
       {const forward = $derived(line.flow.p[0] >= 0)}
       <dt>Loading</dt>
       <dd class={{ alarm: line.flow.loading > 1 }}>{percent(line.flow.loading)}</dd>
@@ -103,17 +111,24 @@
       <dt>Rating</dt>
       <dd>{num(line.rating_a)} A</dd>
     {/if}
-    <dt>Conductor's temperature rise</dt>
-    <dd>{percent(line.heat)}</dd>
+    {#if !line.works}
+      <dt>Conductor's temperature rise</dt>
+      <dd>{percent(line.heat)}</dd>
+    {/if}
     <dt>Length</dt>
     <dd>{num(line.length_km, 1)} km</dd>
     <dt>Circuit</dt>
     <dd>{num(line.kv)} kV, {line.conductor}</dd>
   </dl>
   {#if line.tripped !== null}<p class="alarm">Tripped by its overload protection</p>{/if}
+  {#if line.works}{@render being_built(line.works)}{/if}
   <div class="actions">
-    <button class="button" onclick={() => apply({ do: 'switch_line', id: line.id, closed: !closed })}>{closed ? 'Switch off' : 'Switch on'}</button>
-    <button class="button remove" onclick={() => apply({ do: 'remove_line', id: line.id })}>Remove line</button>
+    {#if !line.works}
+      <button class="button" onclick={() => apply({ do: 'switch_line', id: line.id, closed: !closed })}>{closed ? 'Switch off' : 'Switch on'}</button>
+    {/if}
+    <button class="button remove" onclick={() => apply({ do: 'remove_line', id: line.id })}>
+      {line.works ? `Give up, ${meur(line.works.refund)} back` : 'Remove line'}
+    </button>
   </div>
 {:else}
   <h2>Island balance</h2>
@@ -131,6 +146,10 @@
   </dl>
   <h3>Since the start</h3>
   <dl class="values">
+    <dt>Earned</dt>
+    <dd>{meur(snapshot.money.earned)}</dd>
+    <dt>Spent on building</dt>
+    <dd>{meur(snapshot.money.spent)}</dd>
     <dt>Energy served</dt>
     <dd>{num(snapshot.energy.served_mwh / 1000, 2)} GWh</dd>
     <dt>Energy not served</dt>

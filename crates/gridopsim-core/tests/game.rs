@@ -11,10 +11,29 @@ use gridopsim_core::{Command, Data, Game, Refusal, Snapshot};
 const TICKS_PER_DAY: u64 = 96;
 const TICKS_PER_YEAR: u64 = 24 * TICKS_PER_DAY;
 
-/// The game's numbers, without the consumers that appear later.
+/// Whatever is built is there at once, and costs nothing.
+fn free_and_at_once(data: &mut Data) {
+    for line_type in data.line_types.values_mut() {
+        line_type.cost_meur_per_km = 0.0;
+    }
+    (data.substation.cost_meur, data.substation.bay_cost_meur) = (0.0, 0.0);
+    data.building.line_days = 0.0;
+    data.building.line_km_per_day = f64::INFINITY;
+    data.building.substation_days = 0.0;
+}
+
+/// The game's numbers, but for what building takes.
+fn building_aside() -> Data {
+    let mut data = Data::standard();
+    free_and_at_once(&mut data);
+    data
+}
+
+/// The same without the consumers that appear later.
 fn only_the_first() -> Data {
     let mut data = Data::standard();
     data.sites.retain(|site| site.appears.is_none());
+    free_and_at_once(&mut data);
     data
 }
 
@@ -435,7 +454,11 @@ fn random_command(game: &Game, rng: &mut Rng) -> Command {
 fn random_games_hold_together_and_repeat() {
     let play = |seed: u64| {
         let mut rng = Rng::new(seed);
-        let mut data = Data::standard();
+        let mut data = match seed % 2 {
+            0 => building_aside(),
+            _ => Data::standard(),
+        };
+        data.money.start_meur = 1e4;
         // Now and then more than one line can carry.
         for site in &mut data.sites {
             if let Some(consumer) = &mut site.consumer {
@@ -508,7 +531,7 @@ fn run_to(game: &mut Game, year: u32, month: u32) {
 
 #[test]
 fn a_new_consumer_appears_asks_and_waits() {
-    let mut game = Game::new(Data::standard(), 1);
+    let mut game = Game::new(building_aside(), 1);
     run_to(&mut game, 1, 11);
     assert_eq!(game.snapshot().substations.len(), 3);
     run_to(&mut game, 1, 12);
@@ -533,7 +556,7 @@ fn a_new_consumer_appears_asks_and_waits() {
 fn a_new_consumer_keeps_its_distance_from_what_was_built() {
     for seed in 0..20 {
         let appears = |built: Option<[f64; 2]>| {
-            let mut game = Game::new(Data::standard(), seed);
+            let mut game = Game::new(building_aside(), seed);
             if let Some(at) = built {
                 game.apply(Command::BuildSubstation { at }).unwrap();
             }
@@ -553,7 +576,7 @@ fn a_new_consumer_keeps_its_distance_from_what_was_built() {
 /// The first winter is for learning: the gas lasts for everyone, even with a single circuit to each.
 #[test]
 fn the_first_delivery_lasts_a_year_for_everyone() {
-    let mut game = Game::new(Data::standard(), 1);
+    let mut game = Game::new(building_aside(), 1);
     let plant = at(&game, "Port Meridian");
     let mut connected = 0;
     for _ in 1..TICKS_PER_YEAR {
@@ -699,4 +722,122 @@ fn a_tripped_line_stays_hot_for_a_while() {
     game.apply(switch(second, true)).unwrap();
     assert!(!game.incident());
     assert_eq!(supplies(&game.snapshot())[0], Supply::Full);
+}
+
+fn passes(game: &mut Game, days: f64) {
+    let end = game.world().now + (days * 86_400.0) as u64;
+    while game.world().now < end {
+        game.tick();
+    }
+}
+
+#[test]
+fn a_line_costs_money_and_serves_when_it_is_ready() {
+    let mut game = Game::new(Data::standard(), 1);
+    let [plant, town, _] = sites(&game);
+    let start = game.snapshot().money.so_far.balance;
+    let quote = game.quote(&line(plant, town));
+    let (km, cost, days) = (
+        quote.length_km.unwrap(),
+        quote.cost_meur.unwrap(),
+        quote.days.unwrap(),
+    );
+    assert!((cost - (0.4 * km + 2.0)).abs() < 1e-9);
+    assert!((days - (0.25 + km / 80.0)).abs() < 1e-3);
+    game.apply(line(plant, town)).unwrap();
+    assert!((game.snapshot().money.so_far.balance - (start - cost)).abs() < 1e-9);
+
+    let id = game.snapshot().lines[0].id;
+    let switch = Command::SwitchLine { id, closed: true };
+    assert_eq!(game.apply(switch.clone()), Err(Refusal::Unfinished));
+    passes(&mut game, days - 0.05);
+    let snapshot = game.snapshot();
+    assert_eq!(supplies(&snapshot)[0], Supply::Waiting);
+    assert!(snapshot.lines[0].works.as_ref().unwrap().built > 0.9);
+    passes(&mut game, 0.07);
+    let snapshot = game.snapshot();
+    assert_eq!(supplies(&snapshot)[0], Supply::Full);
+    assert!(snapshot.lines[0].works.is_none());
+    let texts: Vec<&str> = game.events().map(|e| e.text.as_str()).collect();
+    assert!(texts.contains(&"Port Meridian – Eastvale is in service"));
+    game.apply(switch).unwrap();
+}
+
+/// A month's income is as forecast, and is the fee for the days the two played stand for.
+#[test]
+fn what_is_served_earns_the_grid_fee() {
+    let mut game = game();
+    let [plant, town, _] = sites(&game);
+    game.apply(line(plant, town)).unwrap();
+    let forecast = game.snapshot().money.income_per_month;
+    passes(&mut game, 2.0);
+    let money = game.snapshot().money.so_far;
+    // 60 MW for 365/12 days at 40 euros per MWh.
+    assert!((money.earned - 60.0 * 24.0 * 365.0 / 12.0 * 40.0 / 1e6).abs() < 1e-9);
+    assert!((money.earned - forecast).abs() < 1e-9);
+}
+
+#[test]
+fn nothing_is_built_without_the_money() {
+    let mut data = Data::standard();
+    data.money.start_meur = 10.0;
+    let mut game = Game::new(data, 1);
+    let [plant, town, _] = sites(&game);
+    assert_eq!(game.apply(line(plant, town)), Err(Refusal::NoMoney));
+    assert_eq!(game.snapshot().money.so_far.balance, 10.0);
+    let at = [0.0, 0.0];
+    game.apply(Command::BuildSubstation { at }).unwrap();
+    assert_eq!(game.snapshot().money.so_far.balance, 4.0);
+}
+
+/// Given up at once, all of the money is back. Later, that for what is not built. Once built, none.
+#[test]
+fn giving_up_what_is_being_built_returns_the_rest() {
+    let mut game = Game::new(Data::standard(), 1);
+    let [plant, town, _] = sites(&game);
+    let balance = |game: &Game| game.snapshot().money.so_far.balance;
+    let start = balance(&game);
+    let build = |game: &mut Game| {
+        game.apply(line(plant, town)).unwrap();
+        (game.snapshot().lines[0].id, start - balance(game))
+    };
+    let (id, _) = build(&mut game);
+    game.apply(Command::RemoveLine { id }).unwrap();
+    assert!((balance(&game) - start).abs() < 1e-9);
+
+    let (id, cost) = build(&mut game);
+    passes(&mut game, 0.5);
+    let refund = game.snapshot().lines[0].works.as_ref().unwrap().refund;
+    assert!(refund > 0.3 * cost && refund < 0.7 * cost);
+    game.apply(Command::RemoveLine { id }).unwrap();
+    assert!((balance(&game) - (start - cost + refund)).abs() < 1e-9);
+}
+
+/// The line is as far as the substation at its end, and both are given up together.
+#[test]
+fn a_line_to_a_substation_waits_for_it() {
+    let mut data = Data::standard();
+    data.building.substation_days = 3.0;
+    let mut game = Game::new(data, 1);
+    let [plant, ..] = sites(&game);
+    let start = game.snapshot().money.so_far.balance;
+    game.apply(Command::BuildSubstation { at: [0.0, 0.0] })
+        .unwrap();
+    let hub = at(&game, "Ashby");
+    game.apply(line(plant, hub)).unwrap();
+    passes(&mut game, 2.9);
+    assert!(game.snapshot().lines[0].works.is_some());
+    let mut other = Game::new(game.data().clone(), 1);
+    other
+        .apply(Command::BuildSubstation { at: [0.0, 0.0] })
+        .unwrap();
+    let hub_there = at(&other, "Ashby");
+    other.apply(line(plant, hub_there)).unwrap();
+    other
+        .apply(Command::RemoveSubstation { id: hub_there })
+        .unwrap();
+    assert!((other.snapshot().money.so_far.balance - start).abs() < 1e-9);
+    passes(&mut game, 0.2);
+    let snapshot = game.snapshot();
+    assert!(snapshot.lines[0].works.is_none() && snapshot.lines[0].flow.is_some());
 }

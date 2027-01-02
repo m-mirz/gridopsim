@@ -29,6 +29,11 @@ impl TimeData {
         DAY * u64::from(self.days_per_month * MONTHS)
     }
 
+    /// How many days each day played stands for.
+    pub fn days_per_day(&self) -> f64 {
+        365.0 / f64::from(self.days_per_month * MONTHS)
+    }
+
     /// The next moment that planning ticks come to.
     pub fn next_planning(&self, now: u64) -> u64 {
         let tick = self.planning.tick_seconds;

@@ -19,7 +19,7 @@ export interface Draft {
 /** Pixels between circuits side by side. */
 const CIRCUIT_GAP = 9;
 /** Pixels. */
-const DASH = { flow: { on: 4, off: 14 }, off: { on: 6, off: 5 }, draft: { on: 8, off: 5 } };
+const DASH = { flow: { on: 4, off: 14 }, off: { on: 6, off: 5 }, draft: { on: 8, off: 5 }, works: { on: 2, off: 5 } };
 const FRAME_MS = 1000 / 40;
 
 /** A line in pixels of width, whatever the zoom. */
@@ -195,8 +195,9 @@ export class MapScene {
       const width = widthOf(line);
       const { scale } = this.view;
       const marked = line.id === this.selected;
-      d.casing.look(marked ? '#17303a' : COLOURS.casing, width + (marked ? 6 : 3), null, scale);
-      d.body.look(COLOURS[load], width, load === 'off' || load === 'tripped' ? DASH.off : null, scale);
+      const mark = load === 'works' ? '#f2b134' : '#17303a';
+      d.casing.look(marked ? mark : COLOURS.casing, width + (marked ? 6 : 3), null, scale);
+      d.body.look(COLOURS[load], width, load === 'works' ? DASH.works : load === 'off' || load === 'tripped' ? DASH.off : null, scale);
       d.flow.look(COLOURS.casing, Math.max(1.4, width - 2), DASH.flow, scale);
       d.speed = speedOf(line);
       d.flow.object.visible = d.speed !== 0;
