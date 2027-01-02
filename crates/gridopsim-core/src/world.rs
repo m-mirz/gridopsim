@@ -4,6 +4,7 @@
 //! [`Physics`](crate::physics::Physics) knows when to make its model anew.
 
 use std::collections::BTreeMap;
+use std::f64::consts::TAU;
 
 use serde::Serialize;
 
@@ -105,6 +106,8 @@ pub struct Consumer {
     pub substation: Id,
     pub bay: Id,
     pub data: ConsumerData,
+    /// The tick it appeared at.
+    pub since: u64,
     /// What it wants now, and the most it wants this year, MW.
     pub demand_mw: f64,
     pub peak_mw: f64,
@@ -128,15 +131,49 @@ impl World {
             names_given: 0,
             connections: 0,
         };
-        for site in &data.sites {
-            world.add_site(data, site);
-        }
-        world.update_demand(data);
+        world.add_sites(data);
         world
     }
 
-    fn add_site(&mut self, data: &Data, site: &Site) {
-        let at = self.island.place(site.bearing_deg, site.from_centre);
+    /// Adds the sites that appear at the tick it is now, and returns their consumers.
+    pub(crate) fn add_sites(&mut self, data: &Data) -> Vec<Id> {
+        let appears = |site: &Site| site.appears.map_or(0, |month| data.time.start_of(month));
+        let now = self.tick;
+        (data.sites.iter())
+            .filter(|site| appears(site) == now)
+            .filter_map(|site| self.add_site(data, site))
+            .collect()
+    }
+
+    /// Whether no other substation is too close.
+    pub fn has_room(&self, data: &Data, at: Point) -> bool {
+        let near = data.substation.min_distance_km;
+        (self.substations.values()).all(|s| distance(s.at, at) >= near)
+    }
+
+    /// The free place nearest to one on land, searched in rings around it. The place itself if the
+    /// island has none.
+    fn free_place(&self, data: &Data, wanted: Point) -> Point {
+        const DIRECTIONS: u32 = 16;
+        let step = data.substation.min_distance_km / 2.0;
+        let rings = (2.0 * data.island.radius_km / step) as u32;
+        let around = (1..=rings).flat_map(|ring| {
+            (0..DIRECTIONS).map(move |i| {
+                let (sin, cos) = (TAU * f64::from(i) / f64::from(DIRECTIONS)).sin_cos();
+                let r = f64::from(ring) * step;
+                [wanted[0] + r * cos, wanted[1] + r * sin]
+            })
+        });
+        std::iter::once(wanted)
+            .chain(around)
+            .find(|&at| self.island.is_land(at) && self.has_room(data, at))
+            .unwrap_or(wanted)
+    }
+
+    /// Returns its consumer, if it has one.
+    fn add_site(&mut self, data: &Data, site: &Site) -> Option<Id> {
+        let wanted = self.island.place(site.bearing_deg, site.from_centre);
+        let at = self.free_place(data, wanted);
         let substation = self.add_substation(data, site.name.clone(), at, &site.level, false);
         if let Some(plant) = &site.plant {
             let id = self.id();
@@ -151,29 +188,30 @@ impl World {
                 },
             );
         }
-        if let Some(consumer) = &site.consumer {
-            let id = self.id();
-            let bay = self.add_bay(substation, BayKind::Consumer(id));
-            let data = consumer.clone();
-            let consumer = Consumer {
-                substation,
-                bay,
-                data,
-                demand_mw: 0.0,
-                peak_mw: 0.0,
-                connected: false,
-            };
-            self.consumers.insert(id, consumer);
-        }
+        let of = site.consumer.as_ref()?;
+        let id = self.id();
+        let bay = self.add_bay(substation, BayKind::Consumer(id));
+        let consumer = Consumer {
+            substation,
+            bay,
+            data: of.clone(),
+            since: self.tick,
+            demand_mw: of.demand_mw(data, self.tick, self.tick),
+            peak_mw: of.peak_of_year_mw(data, self.tick, self.tick),
+            connected: false,
+        };
+        self.consumers.insert(id, consumer);
+        Some(id)
     }
 
     /// Sets what the consumers want to that of the tick it is now.
     pub(crate) fn update_demand(&mut self, data: &Data) {
         let new_year = self.tick.is_multiple_of(data.time.ticks_per_year());
         for consumer in self.consumers.values_mut() {
-            consumer.demand_mw = consumer.data.demand_mw(data, self.tick);
+            consumer.demand_mw = consumer.data.demand_mw(data, consumer.since, self.tick);
             if new_year {
-                consumer.peak_mw = consumer.data.peak_of_year_mw(data, self.tick);
+                let (of, since) = (&consumer.data, consumer.since);
+                consumer.peak_mw = of.peak_of_year_mw(data, since, self.tick);
             }
         }
     }

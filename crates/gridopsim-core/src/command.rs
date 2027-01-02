@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::data::Data;
-use crate::island::{Point, distance};
+use crate::island::Point;
 use crate::world::{Id, World, length};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -118,11 +118,9 @@ impl Command {
                 if !world.island.is_land(*at) {
                     return Err(Refusal::AtSea);
                 }
-                let near = data.substation.min_distance_km;
-                let mut others = world.substations.values();
-                match others.any(|s| distance(s.at, *at) < near) {
-                    true => Err(Refusal::TooClose),
-                    false => Ok(()),
+                match world.has_room(data, *at) {
+                    true => Ok(()),
+                    false => Err(Refusal::TooClose),
                 }
             }
             Command::BuildLine { from, to, bends } => {

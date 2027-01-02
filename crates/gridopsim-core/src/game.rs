@@ -108,6 +108,14 @@ impl Game {
             self.deliver();
         }
         self.world.update_demand(&self.data);
+        for id in self.world.add_sites(&self.data) {
+            let consumer = &self.world.consumers[&id];
+            let (name, peak) = (&consumer.data.name, consumer.data.peak_mw);
+            self.tell(
+                Tone::Info,
+                format!("{name} wants a connection, for up to {peak:.0} MW"),
+            );
+        }
         self.solve();
     }
 
@@ -145,14 +153,13 @@ impl Game {
         let burn = self.gas_burn_mw();
         let shares: Vec<_> = (self.solution.consumers.iter())
             .map(|(id, served)| {
-                let of = &self.world.consumers[id].data;
-                (of, f64::from(served.feeders) / f64::from(of.feeders))
+                let of = &self.world.consumers[id];
+                (of, f64::from(served.feeders) / f64::from(of.data.feeders))
             })
             .collect();
         let served_at = |tick| -> f64 {
-            let served = shares
-                .iter()
-                .map(|(of, s)| s * of.demand_mw(&self.data, tick));
+            let served = (shares.iter())
+                .map(|(of, share)| share * of.data.demand_mw(&self.data, of.since, tick));
             served.sum()
         };
         let now = served_at(self.world.tick);

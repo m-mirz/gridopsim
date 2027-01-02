@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use crate::data::TimeData;
+use crate::data::{Month, TimeData};
 
 const HOURS_PER_DAY: u32 = 24;
 const MONTHS: u32 = 12;
@@ -33,6 +33,13 @@ impl TimeData {
         f64::from(self.tick_minutes) / 60.0
     }
 
+    /// The first tick of a month.
+    pub fn start_of(&self, Month { year, month }: Month) -> u64 {
+        let of_year = (month + MONTHS - self.first_month) % MONTHS;
+        u64::from(year - 1) * self.ticks_per_year()
+            + u64::from(of_year * self.days_per_month) * self.ticks_per_day()
+    }
+
     pub fn date(&self, tick: u64) -> Date {
         let of_year = tick % self.ticks_per_year();
         let day = (of_year / self.ticks_per_day()) as u32;
@@ -50,6 +57,7 @@ impl TimeData {
 #[cfg(test)]
 mod tests {
     use crate::Data;
+    use crate::data::Month;
 
     #[test]
     fn a_year_is_24_days_from_october_to_september() {
@@ -64,5 +72,15 @@ mod tests {
         assert_eq!(date(6 * 96), (1, 1, 1, 0, 0));
         assert_eq!(date(24 * 96 - 1), (1, 9, 2, 23, 45));
         assert_eq!(date(24 * 96), (2, 10, 1, 0, 0));
+    }
+
+    #[test]
+    fn a_month_starts_on_its_first_day_at_midnight() {
+        let time = Data::standard().time;
+        for (year, month) in [(1, 10), (1, 12), (1, 1), (2, 9), (3, 10)] {
+            let d = time.date(time.start_of(Month { year, month }));
+            let is = (d.year, d.month, d.day, d.hour, d.minute);
+            assert_eq!(is, (year, month, 1, 0, 0));
+        }
     }
 }

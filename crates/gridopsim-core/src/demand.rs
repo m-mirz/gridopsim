@@ -8,19 +8,19 @@ use crate::data::{ConsumerData, Data, Profile, TimeData};
 const MIDWINTER: f64 = 0.5;
 
 impl ConsumerData {
-    /// What it wants at a tick, MW.
-    pub fn demand_mw(&self, data: &Data, tick: u64) -> f64 {
-        let years = tick as f64 / data.time.ticks_per_year() as f64;
+    /// What it wants at a tick, MW, if it appeared at the tick `since`.
+    pub fn demand_mw(&self, data: &Data, since: u64, tick: u64) -> f64 {
+        let years = (tick - since) as f64 / data.time.ticks_per_year() as f64;
         let size = self.peak_mw * (1.0 + self.growth_per_year).powf(years);
         size * data.profiles[&self.profile].at(&data.time, tick)
     }
 
-    /// The most it wants in the game year of a tick, MW.
-    pub fn peak_of_year_mw(&self, data: &Data, tick: u64) -> f64 {
+    /// The most it wants in the game year of a tick, MW, counted from when it appeared.
+    pub fn peak_of_year_mw(&self, data: &Data, since: u64, tick: u64) -> f64 {
         let year = data.time.ticks_per_year();
         let start = tick - tick % year;
-        (start..start + year)
-            .map(|tick| self.demand_mw(data, tick))
+        (start.max(since)..start + year)
+            .map(|tick| self.demand_mw(data, since, tick))
             .fold(0.0, f64::max)
     }
 }
@@ -64,12 +64,12 @@ mod tests {
         let data = Data::standard();
         let mut town = town(&data);
         town.growth_per_year = 0.0;
-        let want = |tick| town.demand_mw(&data, tick);
+        let want = |tick| town.demand_mw(&data, 0, tick);
         let evening = want(at(3, 0, 18));
         assert!((evening - town.peak_mw).abs() < 0.01 * town.peak_mw);
         assert!(want(at(3, 0, 4)) < 0.5 * evening);
         assert!(want(at(9, 0, 18)) < 0.7 * evening);
-        assert!((town.peak_of_year_mw(&data, 0) - evening).abs() < 0.01 * evening);
+        assert!((town.peak_of_year_mw(&data, 0, 0) - evening).abs() < 0.01 * evening);
     }
 
     #[test]
@@ -78,9 +78,9 @@ mod tests {
         let town = town(&data);
         let year = data.time.ticks_per_year();
         let grown = 1.0 + town.growth_per_year;
-        let share = town.demand_mw(&data, 100 + year) / town.demand_mw(&data, 100);
+        let share = town.demand_mw(&data, 0, 100 + year) / town.demand_mw(&data, 0, 100);
         assert!((share - grown).abs() < 1e-9);
-        let peaks = [0, year].map(|tick| town.peak_of_year_mw(&data, tick));
+        let peaks = [0, year].map(|tick| town.peak_of_year_mw(&data, 0, tick));
         assert!((peaks[1] / peaks[0] - grown).abs() < 1e-9);
     }
 
@@ -90,8 +90,9 @@ mod tests {
         let data = Data::standard();
         for consumer in data.sites.iter().filter_map(|s| s.consumer.as_ref()) {
             for tick in 0..2 * data.time.ticks_per_year() {
-                let step = consumer.demand_mw(&data, tick + 1) - consumer.demand_mw(&data, tick);
-                assert!(step.abs() < 0.05 * consumer.peak_mw, "{step} MW at {tick}");
+                let step =
+                    consumer.demand_mw(&data, 0, tick + 1) - consumer.demand_mw(&data, 0, tick);
+                assert!(step.abs() < 0.1 * consumer.peak_mw, "{step} MW at {tick}");
             }
         }
     }

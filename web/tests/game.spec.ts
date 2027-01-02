@@ -51,10 +51,10 @@ test('connecting everyone starts the plant, and the clock burns the gas', async 
   await expect(page.getByText('38 of 38 MW')).toBeVisible();
   await expect(page.getByTestId('balance')).toContainText('63.1 MW');
 
-  await expect(page.getByTestId('gas')).toContainText('90.0 GWh');
+  await expect(page.getByTestId('gas')).toContainText('95.0 GWh');
   await expect(page.getByTestId('gas')).toContainText('GWh left on 1 Oct');
   await page.getByRole('button', { name: '16×' }).click();
-  await expect(page.getByTestId('gas')).toContainText('89.');
+  await expect(page.getByTestId('gas')).toContainText('94.');
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Pause' }).click();
   // A tick on its way when the pause was asked for still counts.

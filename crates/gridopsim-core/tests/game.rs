@@ -1,14 +1,22 @@
 //! Whole games, without a screen.
 
+use gridopsim_core::data::Month;
 use gridopsim_core::physics::Cause;
 use gridopsim_core::rng::Rng;
 use gridopsim_core::snapshot::Supply;
 use gridopsim_core::world::Id;
 use gridopsim_core::{Command, Data, Game, Refusal, Snapshot};
 
-/// The game's numbers, but consumers that always want their peak.
-fn steady() -> Data {
+/// The game's numbers, without the consumers that appear later.
+fn only_the_first() -> Data {
     let mut data = Data::standard();
+    data.sites.retain(|site| site.appears.is_none());
+    data
+}
+
+/// The game's numbers, but only the first consumers, which always want their peak.
+fn steady() -> Data {
+    let mut data = only_the_first();
     for profile in data.profiles.values_mut() {
         (profile.winter, profile.summer) = ([1.0; 24], [1.0; 24]);
     }
@@ -185,7 +193,7 @@ fn the_gas_runs_out_and_the_next_delivery_brings_the_lights_back() {
     let snapshot = game.snapshot();
     assert_eq!((snapshot.date.year, snapshot.date.month), (2, 10));
     assert_eq!(supplies(&snapshot), [Supply::Full; 2]);
-    assert!((snapshot.gas.stock_gwh - 67.5).abs() < 1e-9);
+    assert!((snapshot.gas.stock_gwh - 71.25).abs() < 1e-9);
     check(&game);
 }
 
@@ -196,7 +204,7 @@ fn deliveries_end_after_the_last_year() {
         game.tick();
     }
     let gas = game.snapshot().gas;
-    assert!((gas.stock_gwh - 90.0 * 2.5).abs() < 1e-9);
+    assert!((gas.stock_gwh - 95.0 * 2.5).abs() < 1e-9);
     assert!(gas.deliveries_gwh.is_empty());
 }
 
@@ -449,7 +457,7 @@ fn random_games_hold_together_and_repeat() {
 /// With demand as it is in the game, and both consumers supplied all along.
 #[test]
 fn a_year_of_changing_demand_is_as_forecast_and_makes_no_noise() {
-    let mut game = Game::new(Data::standard(), 1);
+    let mut game = Game::new(only_the_first(), 1);
     let [plant, town, factory] = sites(&game);
     for to in [town, factory] {
         game.apply(line(plant, to)).unwrap();
@@ -485,4 +493,78 @@ fn a_year_of_changing_demand_is_as_forecast_and_makes_no_noise() {
     assert_eq!(game.snapshot().energy.not_served_mwh, 0.0);
     game.tick();
     assert!(peak(&game) > 1.02 * first_peak);
+}
+
+fn run_to(game: &mut Game, year: u32, month: u32) {
+    let tick = (game.data().time).start_of(Month { year, month });
+    while game.world().tick < tick {
+        game.tick();
+    }
+}
+
+#[test]
+fn a_new_consumer_appears_asks_and_waits() {
+    let mut game = Game::new(Data::standard(), 1);
+    run_to(&mut game, 1, 11);
+    assert_eq!(game.snapshot().substations.len(), 3);
+    run_to(&mut game, 1, 12);
+    let texts: Vec<&str> = game.events().map(|e| e.text.as_str()).collect();
+    assert!(texts.contains(&"Westhaven wants a connection, for up to 12 MW"));
+    assert_eq!(supplies(&game.snapshot()), [Supply::Waiting; 3]);
+    let of = game.world().consumers.values().last().unwrap();
+    assert!(of.peak_mw > 11.9 && of.peak_mw < 12.5, "{}", of.peak_mw);
+
+    let (plant, new) = (at(&game, "Port Meridian"), at(&game, "Westhaven"));
+    game.apply(line(plant, new)).unwrap();
+    assert_eq!(supplies(&game.snapshot())[2], Supply::Full);
+    check(&game);
+    // All of them, in the end, and each once.
+    run_to(&mut game, 6, 10);
+    let snapshot = game.snapshot();
+    assert_eq!(snapshot.substations.len(), game.data().sites.len());
+}
+
+/// Where the player has built, a new consumer gets the nearest place left.
+#[test]
+fn a_new_consumer_keeps_its_distance_from_what_was_built() {
+    for seed in 0..20 {
+        let appears = |built: Option<[f64; 2]>| {
+            let mut game = Game::new(Data::standard(), seed);
+            if let Some(at) = built {
+                game.apply(Command::BuildSubstation { at }).unwrap();
+            }
+            run_to(&mut game, 1, 12);
+            let id = at(&game, "Westhaven");
+            (game.world().substations[&id].at, game)
+        };
+        let (place, _) = appears(None);
+        let (other, game) = appears(Some(place));
+        assert!(game.world().island.is_land(other));
+        let moved = gridopsim_core::island::distance(place, other);
+        let least = game.data().substation.min_distance_km;
+        assert!((least..2.0 * least).contains(&moved), "{moved} km");
+    }
+}
+
+/// The first winter is for learning: the gas lasts for everyone, even with a single circuit to each.
+#[test]
+fn the_first_delivery_lasts_a_year_for_everyone() {
+    let mut game = Game::new(Data::standard(), 1);
+    let plant = at(&game, "Port Meridian");
+    let mut connected = 0;
+    for _ in 1..game.data().time.ticks_per_year() {
+        let all: Vec<Id> = (game.world().consumers.values())
+            .map(|c| c.substation)
+            .collect();
+        for &to in &all[connected..] {
+            game.apply(line(plant, to)).unwrap();
+        }
+        connected = all.len();
+        game.tick();
+    }
+    let snapshot = game.snapshot();
+    assert_eq!(supplies(&snapshot), [Supply::Full; 4]);
+    assert_eq!(snapshot.energy.not_served_mwh, 0.0);
+    println!("{:.2} GWh left", snapshot.gas.stock_gwh);
+    assert!((0.5..10.0).contains(&snapshot.gas.stock_gwh));
 }

@@ -19,6 +19,7 @@
   <ul>
     <li>Overloaded lines stay in service. They will trip once protection is in.</li>
     <li>Consumers are connected at 110 kV, with no 110/20 kV transformer. Their feeders only divide the load for shedding.</li>
+    <li>New consumers wait for a connection as long as it takes, and refusing them costs nothing.</li>
     <li>Building is free and takes no time.</li>
     <li>The gas plant has no minimum output, no reactive limits and no start-up time.</li>
   </ul>

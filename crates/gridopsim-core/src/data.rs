@@ -17,7 +17,7 @@ pub struct Data {
     pub profiles: BTreeMap<String, Profile>,
     pub substation: SubstationData,
     pub island: IslandData,
-    /// The substations there from the start, each with the plant or consumer at it.
+    /// The substations of others, each with the plant or consumer at it.
     pub sites: Vec<Site>,
     /// Names for the player's substations, in the order they are given out.
     pub substation_names: Vec<String>,
@@ -116,10 +116,22 @@ pub struct Site {
     pub level: String,
     /// From the island's centre, clockwise from north.
     pub bearing_deg: f64,
-    /// 0 is the centre, 1 is the coast.
+    /// 0 is the centre, 1 is the coast. If the player has built there, it gets the nearest free place.
     pub from_centre: f64,
+    /// At the start of the game if not given.
+    pub appears: Option<Month>,
     pub plant: Option<PlantData>,
     pub consumer: Option<ConsumerData>,
+}
+
+/// The start of a month.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Month {
+    /// Of the game, from 1.
+    pub year: u32,
+    /// Of the calendar, 1 to 12.
+    pub month: u32,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -143,7 +155,7 @@ pub enum ConsumerKind {
 pub struct ConsumerData {
     pub kind: ConsumerKind,
     pub name: String,
-    /// The most it wants in a year, at its size when the game starts.
+    /// The most it wants in a year, at its size when it appears.
     pub peak_mw: f64,
     /// A share of its size, compounding.
     pub growth_per_year: f64,
