@@ -568,3 +568,34 @@ fn the_first_delivery_lasts_a_year_for_everyone() {
     println!("{:.2} GWh left", snapshot.gas.stock_gwh);
     assert!((0.5..10.0).contains(&snapshot.gas.stock_gwh));
 }
+
+/// Both consumers on one circuit, where every day's peak brings the voltage down again.
+#[test]
+fn a_strain_that_comes_back_every_day_is_told_once() {
+    let mut game = Game::new(only_the_first(), 1);
+    let [plant, town, factory] = sites(&game);
+    game.apply(line(plant, town)).unwrap();
+    game.apply(line(town, factory)).unwrap();
+    let warnings = |game: &Game| {
+        let text = "Eastvale: voltage is low";
+        game.events().filter(|e| e.text.starts_with(text)).count()
+    };
+    let low = game.data().physics.low_voltage_pu;
+    let mut days_low = 0;
+    for _ in 0..10 {
+        let mut lowest = f64::MAX;
+        for _ in 0..game.data().time.ticks_per_day() {
+            game.tick();
+            lowest = lowest.min(game.solution().voltages[&town]);
+        }
+        days_low += u32::from(lowest < low);
+    }
+    assert_eq!(days_low, 10);
+    assert_eq!(warnings(&game), 1);
+
+    // After a change to the grid that does not help, it is told again.
+    game.apply(Command::BuildSubstation { at: [0.0, 0.0] })
+        .unwrap();
+    (0..game.data().time.ticks_per_day()).for_each(|_| game.tick());
+    assert_eq!(warnings(&game), 2);
+}

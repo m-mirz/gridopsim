@@ -1,6 +1,6 @@
 //! One game: the world, what the grid does, and the only two ways to change either.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 use serde::Serialize;
 
@@ -17,6 +17,8 @@ pub struct Game {
     pub(crate) solution: Solution,
     pub(crate) events: VecDeque<Event>,
     physics: Physics,
+    /// By substation with a low voltage or line overloaded of late: the last tick it was.
+    strained: BTreeMap<Id, u64>,
     events_so_far: u32,
 }
 
@@ -41,6 +43,9 @@ pub enum Tone {
 
 /// How many events are kept.
 const EVENTS: usize = 50;
+/// How long a low voltage or an overload has to be away to be news when it is back. Longer than a day,
+/// as the same hours bring it back every day.
+const QUIET_DAYS: u64 = 2;
 pub(crate) const MWH_PER_GWH: f64 = 1000.0;
 
 impl Game {
@@ -52,6 +57,7 @@ impl Game {
             solution: Solution::default(),
             events: VecDeque::new(),
             physics: Physics::default(),
+            strained: BTreeMap::new(),
             events_so_far: 0,
         };
         game.deliver();
@@ -83,6 +89,8 @@ impl Game {
     pub fn apply(&mut self, command: Command) -> Result<(), Refusal> {
         command.check(&self.world, &self.data)?;
         command.run(&mut self.world, &self.data);
+        // The player has to hear whether it helped.
+        self.strained.clear();
         self.solve();
         Ok(())
     }
@@ -229,9 +237,16 @@ impl Game {
                 Supply::Dark => (Tone::Alarm, format!("{name} is without power{why}")),
             });
         }
+        let now = self.world.tick;
+        let quiet = QUIET_DAYS * self.data.time.ticks_per_day();
+        self.strained.retain(|_, last| now - *last <= quiet);
         let low = self.data.physics.low_voltage_pu;
         for (id, &voltage) in &self.solution.voltages {
-            if voltage < low && !before.voltages.get(id).is_some_and(|v| *v < low) {
+            if voltage >= low {
+                continue;
+            }
+            let known = self.strained.insert(*id, now).is_some();
+            if !known && !before.voltages.get(id).is_some_and(|v| *v < low) {
                 let name = &self.world.substations[id].name;
                 let text = format!("{name}: voltage is low, {voltage:.2} pu");
                 news.push((Tone::Warning, text));
@@ -239,7 +254,11 @@ impl Game {
         }
         for (id, flow) in &self.solution.lines {
             let over = |flow: &crate::physics::LineFlow| flow.loading > 1.0;
-            if over(flow) && !before.lines.get(id).is_some_and(over) {
+            if !over(flow) {
+                continue;
+            }
+            let known = self.strained.insert(*id, now).is_some();
+            if !known && !before.lines.get(id).is_some_and(over) {
                 let name = self.world.line_name(&self.world.lines[id]);
                 let percent = flow.loading * 100.0;
                 news.push((
