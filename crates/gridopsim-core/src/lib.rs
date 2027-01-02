@@ -6,6 +6,7 @@
 
 pub mod command;
 pub mod data;
+pub mod demand;
 pub mod game;
 pub mod island;
 pub mod physics;

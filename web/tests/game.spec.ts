@@ -43,17 +43,18 @@ test('the substations appear where they stay', async ({ page }) => {
 });
 
 test('connecting everyone starts the plant, and the clock burns the gas', async ({ page }) => {
-  await expect(page.getByText('wants 60 MW')).toBeVisible();
+  await expect(page.getByText('wants up to 61 MW')).toBeVisible();
   await connect(page, 'Port Meridian', 'Eastvale');
-  await expect(page.getByText('60 of 60 MW')).toBeVisible();
+  await expect(page.getByText('25 of 25 MW')).toBeVisible();
   await expect(page.getByText('Eastvale is connected')).toBeVisible();
   await connect(page, 'Port Meridian', 'Norrholm');
-  await expect(page.getByText('40 of 40 MW')).toBeVisible();
-  await expect(page.getByTestId('balance')).toContainText('100.0 MW');
+  await expect(page.getByText('38 of 38 MW')).toBeVisible();
+  await expect(page.getByTestId('balance')).toContainText('63.1 MW');
 
-  await expect(page.getByTestId('gas')).toContainText('90.0 GWh');
+  await expect(page.getByTestId('gas')).toContainText('95.0 GWh');
+  await expect(page.getByTestId('gas')).toContainText('GWh left on 1 Oct');
   await page.getByRole('button', { name: '16×' }).click();
-  await expect(page.getByTestId('gas')).toContainText('89.');
+  await expect(page.getByTestId('gas')).toContainText('94.');
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Pause' }).click();
   // A tick on its way when the pause was asked for still counts.
@@ -64,14 +65,18 @@ test('connecting everyone starts the plant, and the clock burns the gas', async 
 });
 
 test('load that the grid cannot carry is shed, and the game says why', async ({ page }) => {
+  test.setTimeout(120_000);
   await connect(page, 'Port Meridian', 'Eastvale');
-  await expect(page.getByText('60 of 60 MW')).toBeVisible();
+  await expect(page.getByText('25 of 25 MW')).toBeVisible();
   await connect(page, 'Eastvale', 'Norrholm');
-  await expect(page.getByText('Norrholm Smelter is partly cut off: undervoltage')).toBeVisible();
-  await expect(page.getByText('30 of 40 MW')).toBeVisible();
-  // A second circuit holds the voltage up.
+  await expect(page.getByText('38 of 38 MW')).toBeVisible();
+  // It can on an October night, but not on the first evening of December.
+  await page.getByRole('button', { name: '16×' }).click();
+  const shed = page.getByText('Norrholm Smelter is partly cut off: undervoltage').first();
+  await expect(shed).toBeVisible({ timeout: 90_000 });
+  // A second circuit holds the voltage up, also on the evenings after.
   await connect(page, 'Port Meridian', 'Eastvale');
-  await expect(page.getByText('40 of 40 MW')).toBeVisible();
+  await expect(page.getByText('Norrholm Smelter has full supply again').first()).toBeVisible();
 });
 
 test('a line can bend, take back a bend, and be given up', async ({ page }) => {
@@ -94,21 +99,21 @@ test('a line can bend, take back a bend, and be given up', async ({ page }) => {
   await page.mouse.click(...plant);
   await page.mouse.click(...bend);
   await page.mouse.click(...town);
-  await expect(page.getByText('60 of 60 MW')).toBeVisible();
+  await expect(page.getByText('25 of 25 MW')).toBeVisible();
 });
 
 test('a line is selected on the map, switched off and removed', async ({ page }) => {
   await connect(page, 'Port Meridian', 'Eastvale');
-  await expect(page.getByText('60 of 60 MW')).toBeVisible();
+  await expect(page.getByText('25 of 25 MW')).toBeVisible();
   const [plant, town] = [await at(page, 'Port Meridian'), await at(page, 'Eastvale')];
   await page.mouse.click((plant[0] + town[0]) / 2, (plant[1] + town[1]) / 2);
   const details = page.getByRole('complementary', { name: 'Details' });
   await expect(details).toContainText('Port Meridian – Eastvale');
   await expect(details).toContainText('of 680 A');
   await details.getByRole('button', { name: 'Switch off' }).click();
-  await expect(page.getByText('0 of 60 MW')).toBeVisible();
+  await expect(page.getByText('0 of 25 MW')).toBeVisible();
   await details.getByRole('button', { name: 'Switch on' }).click();
-  await expect(page.getByText('60 of 60 MW')).toBeVisible();
+  await expect(page.getByText('25 of 25 MW')).toBeVisible();
   await details.getByRole('button', { name: 'Remove line' }).click();
   await expect(details).toContainText('Island balance');
 });
@@ -126,10 +131,10 @@ test('a substation needs land, and carries lines on', async ({ page }) => {
   await page.keyboard.press('1');
   await connect(page, 'Port Meridian', 'Ashby');
   await connect(page, 'Ashby', 'Eastvale');
-  await expect(page.getByText('60 of 60 MW')).toBeVisible();
+  await expect(page.getByText('25 of 25 MW')).toBeVisible();
   await page.mouse.click(...(await at(page, 'Ashby')));
   await page.getByRole('button', { name: 'Remove substation and 2 lines' }).click();
-  await expect(page.getByText('0 of 60 MW')).toBeVisible();
+  await expect(page.getByText('0 of 25 MW')).toBeVisible();
 });
 
 test('the wheel zooms about the pointer, and dragging moves the map', async ({ page }) => {

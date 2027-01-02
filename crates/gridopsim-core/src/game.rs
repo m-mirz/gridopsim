@@ -1,6 +1,6 @@
 //! One game: the world, what the grid does, and the only two ways to change either.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 use serde::Serialize;
 
@@ -17,6 +17,8 @@ pub struct Game {
     pub(crate) solution: Solution,
     pub(crate) events: VecDeque<Event>,
     physics: Physics,
+    /// By substation with a low voltage or line overloaded of late: the last tick it was.
+    strained: BTreeMap<Id, u64>,
     events_so_far: u32,
 }
 
@@ -41,7 +43,10 @@ pub enum Tone {
 
 /// How many events are kept.
 const EVENTS: usize = 50;
-const MWH_PER_GWH: f64 = 1000.0;
+/// How long a low voltage or an overload has to be away to be news when it is back. Longer than a day,
+/// as the same hours bring it back every day.
+const QUIET_DAYS: u64 = 2;
+pub(crate) const MWH_PER_GWH: f64 = 1000.0;
 
 impl Game {
     pub fn new(data: Data, seed: u64) -> Self {
@@ -52,6 +57,7 @@ impl Game {
             solution: Solution::default(),
             events: VecDeque::new(),
             physics: Physics::default(),
+            strained: BTreeMap::new(),
             events_so_far: 0,
         };
         game.deliver();
@@ -83,6 +89,8 @@ impl Game {
     pub fn apply(&mut self, command: Command) -> Result<(), Refusal> {
         command.check(&self.world, &self.data)?;
         command.run(&mut self.world, &self.data);
+        // The player has to hear whether it helped.
+        self.strained.clear();
         self.solve();
         Ok(())
     }
@@ -106,6 +114,15 @@ impl Game {
             .is_multiple_of(self.data.time.ticks_per_year())
         {
             self.deliver();
+        }
+        self.world.update_demand(&self.data);
+        for id in self.world.add_sites(&self.data) {
+            let consumer = &self.world.consumers[&id];
+            let (name, peak) = (&consumer.data.name, consumer.data.peak_mw);
+            self.tell(
+                Tone::Info,
+                format!("{name} wants a connection, for up to {peak:.0} MW"),
+            );
         }
         self.solve();
     }
@@ -134,6 +151,42 @@ impl Game {
             .sum()
     }
 
+    /// What is left of the stock at the end of the year, MWh, and the tick at which it is empty, if it is
+    /// before. Each consumer keeps the share of its demand that it gets now, and the losses go with the
+    /// square of the power.
+    pub(crate) fn gas_forecast(&self) -> (f64, Option<u64>) {
+        let time = &self.data.time;
+        let year = time.ticks_per_year();
+        let end = self.world.tick - self.world.tick % year + year;
+        let burn = self.gas_burn_mw();
+        let shares: Vec<_> = (self.solution.consumers.iter())
+            .map(|(id, served)| {
+                let of = &self.world.consumers[id];
+                (of, f64::from(served.feeders) / f64::from(of.data.feeders))
+            })
+            .collect();
+        let served_at = |tick| -> f64 {
+            let served = (shares.iter())
+                .map(|(of, share)| share * of.data.demand_mw(&self.data, of.since, tick));
+            served.sum()
+        };
+        let now = served_at(self.world.tick);
+        let mut left = self.world.gas_mwh;
+        if now <= 0.0 || burn <= 0.0 {
+            return (left, None);
+        }
+        let losses = self.solution.losses_mw / now;
+        for tick in self.world.tick..end {
+            let of_now = served_at(tick) / now;
+            left -=
+                burn * of_now * (1.0 + losses * of_now) / (1.0 + losses) * time.hours_per_tick();
+            if left <= 0.0 {
+                return (0.0, Some(tick + 1));
+            }
+        }
+        (left, None)
+    }
+
     /// The energy of the tick that passes. The last one before the stock is empty is served in full.
     fn count_energy(&mut self) {
         let hours = self.data.time.hours_per_tick();
@@ -143,10 +196,10 @@ impl Game {
         self.world.energy.gas_burnt_mwh += burnt;
         self.world.energy.losses_mwh += self.solution.losses_mw * hours;
         for (id, consumer) in &self.world.consumers {
-            let served = self.solution.consumers.get(id).copied().unwrap_or(0.0);
+            let served = self.solution.consumers.get(id).map_or(0.0, |s| s.mw);
             self.world.energy.served_mwh += served * hours;
             if consumer.connected {
-                self.world.energy.not_served_mwh += (consumer.data.p_mw - served) * hours;
+                self.world.energy.not_served_mwh += (consumer.demand_mw - served) * hours;
             }
         }
         if had_gas && self.world.gas_mwh <= 0.0 {
@@ -162,7 +215,7 @@ impl Game {
         for (id, consumer) in &mut self.world.consumers {
             let was = Supply::of(consumer, before.consumers.get(id).copied());
             let gets = self.solution.consumers.get(id).copied();
-            consumer.connected |= gets.is_some_and(|p| p > 0.0);
+            consumer.connected |= gets.is_some_and(|s| s.feeders > 0);
             let is = Supply::of(consumer, gets);
             let name = &consumer.data.name;
             if was == is {
@@ -184,9 +237,16 @@ impl Game {
                 Supply::Dark => (Tone::Alarm, format!("{name} is without power{why}")),
             });
         }
+        let now = self.world.tick;
+        let quiet = QUIET_DAYS * self.data.time.ticks_per_day();
+        self.strained.retain(|_, last| now - *last <= quiet);
         let low = self.data.physics.low_voltage_pu;
         for (id, &voltage) in &self.solution.voltages {
-            if voltage < low && !before.voltages.get(id).is_some_and(|v| *v < low) {
+            if voltage >= low {
+                continue;
+            }
+            let known = self.strained.insert(*id, now).is_some();
+            if !known && !before.voltages.get(id).is_some_and(|v| *v < low) {
                 let name = &self.world.substations[id].name;
                 let text = format!("{name}: voltage is low, {voltage:.2} pu");
                 news.push((Tone::Warning, text));
@@ -194,7 +254,11 @@ impl Game {
         }
         for (id, flow) in &self.solution.lines {
             let over = |flow: &crate::physics::LineFlow| flow.loading > 1.0;
-            if over(flow) && !before.lines.get(id).is_some_and(over) {
+            if !over(flow) {
+                continue;
+            }
+            let known = self.strained.insert(*id, now).is_some();
+            if !known && !before.lines.get(id).is_some_and(over) {
                 let name = self.world.line_name(&self.world.lines[id]);
                 let percent = flow.loading * 100.0;
                 news.push((

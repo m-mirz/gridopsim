@@ -45,6 +45,8 @@
     <dl class="values">
       <dt>Demand</dt>
       <dd>{num(consumer.demand, 1)} MW</dd>
+      <dt>Highest this year</dt>
+      <dd>{num(consumer.peak, 1)} MW</dd>
       <dt>Served</dt>
       <dd>{num(consumer.served, 1)} MW</dd>
       <dt>Feeders with supply</dt>

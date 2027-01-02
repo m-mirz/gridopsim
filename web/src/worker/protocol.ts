@@ -19,10 +19,11 @@ export interface Snapshot {
   gas: {
     stock_gwh: number;
     burn_mw: number;
-    days_left: number | null;
+    /** At the end of the year, before a delivery. */
+    left_gwh: number;
+    /** If that is before the end of the year. */
     empty_on: GameDate | null;
     full_gwh: number;
-    days_to_delivery: number;
     deliveries_gwh: number[];
   };
   balance: { production: number; capacity: number; demand: number; served: number; losses: number };
@@ -63,6 +64,8 @@ export interface Consumer {
   name: string;
   kind: 'town' | 'factory';
   demand: number;
+  /** The most it wants this year. */
+  peak: number;
   served: number;
   feeders: number;
   feeders_on: number;

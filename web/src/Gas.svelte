@@ -6,13 +6,12 @@
 
   const gas = $derived(snapshot.gas);
   const next = $derived(gas.deliveries_gwh[0]);
-  /** Whether the stock at the present rate is gone before the next delivery. */
-  const short = $derived(gas.days_left !== null && gas.days_left < gas.days_to_delivery);
   const outlook = $derived.by(() => {
     if (gas.stock_gwh === 0) return 'Empty: the gas plants stand still';
-    if (!gas.empty_on) return 'Nothing is burnt';
-    if (short) return `At ${num(gas.burn_mw)} MW empty in ${monthOf(gas.empty_on)}, before the next delivery`;
-    return `At ${num(gas.burn_mw)} MW enough until the next delivery`;
+    if (!gas.burn_mw) return 'Nothing is burnt';
+    const burn = `Burning ${num(gas.burn_mw)} MW`;
+    if (gas.empty_on) return `${burn}, forecast to be empty in ${monthOf(gas.empty_on)}`;
+    return `${burn}, forecast ${num(gas.left_gwh, 1)} GWh left on 1 Oct`;
   });
   const share = (gwh: number) => `${Math.min(100, (gwh / Math.max(gas.full_gwh, gas.stock_gwh)) * 100)}%`;
 </script>
@@ -27,7 +26,7 @@
   <div class="bar">
     <div class="fill" style:width={share(gas.stock_gwh)}></div>
   </div>
-  <p class={{ alarm: gas.stock_gwh === 0, warning: short }}>{outlook}</p>
+  <p class={{ alarm: gas.stock_gwh === 0, warning: gas.empty_on }}>{outlook}</p>
 </section>
 
 <style>
