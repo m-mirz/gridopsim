@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 pub struct Data {
     pub time: TimeData,
     pub gas: GasData,
+    pub money: MoneyData,
+    pub building: BuildingData,
     pub physics: PhysicsData,
     /// Voltage levels by name.
     pub levels: BTreeMap<String, Level>,
@@ -56,6 +58,25 @@ pub struct GasData {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct MoneyData {
+    /// Million euros at the start.
+    pub start_meur: f64,
+    /// The grid fee for what consumers get. A day played earns what the days it stands for would.
+    pub fee_eur_per_mwh: f64,
+}
+
+/// How long building takes, in days as they are played.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BuildingData {
+    /// For any line, and then for its length.
+    pub line_days: f64,
+    pub line_km_per_day: f64,
+    pub substation_days: f64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PhysicsData {
     pub frequency_hz: f64,
     /// What plants hold at their busbar, per unit of the level's voltage.
@@ -89,6 +110,7 @@ pub struct LineType {
     pub rating_a: f64,
     /// The time constant at which its conductor warms and cools.
     pub thermal_minutes: f64,
+    pub cost_meur_per_km: f64,
 }
 
 /// Demand over a day in midwinter and one in midsummer, as shares of the yearly peak at each full hour.
@@ -109,6 +131,10 @@ pub struct SubstationData {
     pub busbars: usize,
     /// How far substations have to be apart.
     pub min_distance_km: f64,
+    /// Without the bays for its lines.
+    pub cost_meur: f64,
+    /// A line has one at each end.
+    pub bay_cost_meur: f64,
 }
 
 #[derive(Clone, Debug, Deserialize)]

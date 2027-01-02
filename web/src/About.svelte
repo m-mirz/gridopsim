@@ -20,12 +20,17 @@
     with a time constant of 15 minutes, and the line trips at the permissible rise. The rating is the same in any weather. A tripped line
     stays open until you close it.
   </p>
+  <p>
+    A 110 kV line costs 0.4 million euros per kilometre and a million for the bay at each end, and the grid fee is 40 euros per MWh.
+    A day played earns what the 15 days it stands for would. Building is far quicker than in reality, where permits alone take years.
+    What you give up while it is being built returns the money for the rest, and what is built returns none.
+  </p>
   <p>Not in the game yet:</p>
   <ul>
     <li>Overload protection of the lines is the only one: there are no faults, and nothing trips at low voltage but load.</li>
     <li>Consumers are connected at 110 kV, with no 110/20 kV transformer. Their feeders only divide the load for shedding.</li>
     <li>New consumers wait for a connection as long as it takes, and refusing them costs nothing.</li>
-    <li>Building is free and takes no time.</li>
+    <li>The only income is the grid fee, and building the only cost: no upkeep, no interest, and nobody charges you for losses.</li>
     <li>The gas plant has no minimum output, no reactive limits and no start-up time.</li>
   </ul>
   <p>

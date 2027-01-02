@@ -13,3 +13,9 @@ export function num(value: number, digits = 0): string {
 }
 
 export const percent = (share: number) => `${num(share * 100)} %`;
+
+/** Million euros. */
+export const meur = (value: number) => `€${num(value, 1)} M`;
+
+/** A month is played as two days. */
+export const halfMonthOf = (date: GameDate) => `${date.day === 1 ? 'early' : 'late'} ${monthOf(date)}`;

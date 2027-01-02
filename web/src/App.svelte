@@ -1,10 +1,11 @@
 <script lang="ts">
   import About from './About.svelte';
-  import { monthOf, num, timeOf } from './format';
+  import { halfMonthOf, num, timeOf } from './format';
   import Gas from './Gas.svelte';
   import Incident from './Incident.svelte';
   import Inspector from './Inspector.svelte';
   import MapView, { type Selection, type Tool } from './map/MapView.svelte';
+  import Money from './Money.svelte';
   import { Client, type WorkerLike } from './worker/client';
   import type { Command, Point, Snapshot } from './worker/protocol';
 
@@ -62,6 +63,8 @@
   );
 
   const waiting = $derived(!!snapshot && snapshot.lines.length === 0);
+  /** Something is being built, but the clock has not run yet. */
+  const building = $derived(!!snapshot && snapshot.now === 0 && speed === 0 && snapshot.lines.some((l) => l.works));
   const events = $derived(snapshot?.events.slice(-5).reverse() ?? []);
 
   function say(text: string) {
@@ -123,7 +126,7 @@
 
   <div class="top panel">
     <div class="date" data-testid="date" title="Each month is played as two days">
-      <strong>{snapshot.date.day === 1 ? 'Early' : 'Late'} {monthOf(snapshot.date)}</strong>
+      <strong>{halfMonthOf(snapshot.date)}</strong>
       <span>year {snapshot.date.year}, {timeOf(snapshot.date)}</span>
     </div>
     <div class="group" role="group" aria-label="Speed">
@@ -132,6 +135,7 @@
       {/each}
     </div>
     <Gas {snapshot} />
+    <Money {snapshot} />
   </div>
 
   <div class="tools panel" role="group" aria-label="Tools">
@@ -153,6 +157,8 @@
   <Incident {snapshot} paused={speed === 0} bind:selection {apply} />
   {#if waiting}
     <p class="hint panel">Drag from Port Meridian to a consumer to build a 110 kV line. Let go over land to add a bend.</p>
+  {:else if building}
+    <p class="hint panel">Building takes time: press Space to start the clock.</p>
   {/if}
 
   <footer>
@@ -192,8 +198,13 @@
   }
 
   .date strong {
+    display: block;
     font-size: 17px;
     line-height: 1.25;
+  }
+
+  .date strong::first-letter {
+    text-transform: uppercase;
   }
 
   .date span {

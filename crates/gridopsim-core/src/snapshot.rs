@@ -2,12 +2,12 @@
 
 use serde::Serialize;
 
-use crate::data::ConsumerKind;
+use crate::data::{ConsumerKind, TimeData};
 use crate::game::{Event, Game, MWH_PER_GWH};
 use crate::island::Point;
 use crate::physics::{Cause, LineFlow, Served};
 use crate::time::Date;
-use crate::world::{Consumer, Energy, Id};
+use crate::world::{Consumer, Energy, Id, Money, Works};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Snapshot {
@@ -19,6 +19,7 @@ pub struct Snapshot {
     pub gas: Gas,
     pub balance: Balance,
     pub energy: Energy,
+    pub money: MoneyView,
     pub substations: Vec<SubstationView>,
     pub lines: Vec<LineView>,
     pub events: Vec<Event>,
@@ -41,6 +42,36 @@ pub struct Gas {
     pub deliveries_gwh: Vec<f64>,
 }
 
+/// Million euros.
+#[derive(Clone, Debug, Serialize)]
+pub struct MoneyView {
+    #[serde(flatten)]
+    pub so_far: Money,
+    /// In the next month, if the consumers supplied now stay so.
+    pub income_per_month: f64,
+}
+
+/// Something being built.
+#[derive(Clone, Debug, Serialize)]
+pub struct WorksView {
+    pub ready_on: Date,
+    /// The share that is built.
+    pub built: f64,
+    /// What is given back if it is given up now, million euros.
+    pub refund: f64,
+}
+
+impl WorksView {
+    fn of(works: &Works, now: u64, time: &TimeData) -> Self {
+        let refund = works.refund(now);
+        Self {
+            ready_on: time.date(works.ready),
+            built: (now - works.start) as f64 / (works.ready - works.start) as f64,
+            refund,
+        }
+    }
+}
+
 /// MW over the whole island.
 #[derive(Clone, Debug, Serialize)]
 pub struct Balance {
@@ -60,6 +91,8 @@ pub struct SubstationView {
     pub at: Point,
     pub kv: f64,
     pub own: bool,
+    /// Until it is ready.
+    pub works: Option<WorksView>,
     /// Per unit. `None` without a voltage.
     pub voltage: Option<f64>,
     /// Whether that is low enough for a warning.
@@ -135,6 +168,8 @@ pub struct LineView {
     pub rating_a: f64,
     /// Whether the breaker at each end is closed.
     pub closed: [bool; 2],
+    /// Until it is ready.
+    pub works: Option<WorksView>,
     /// The loading its protection opened it at, if it is open since.
     pub tripped: Option<f64>,
     /// The conductor's temperature rise as a share of the permissible one.
@@ -196,6 +231,8 @@ impl Snapshot {
             losses: solution.losses_mw,
         };
 
+        let works =
+            |works: &Option<Works>| works.as_ref().map(|w| WorksView::of(w, world.now, time));
         let substations = (world.substations.iter())
             .map(|(&id, s)| SubstationView {
                 id,
@@ -203,6 +240,7 @@ impl Snapshot {
                 at: s.at,
                 kv: data.levels[&s.level].kv,
                 own: s.own,
+                works: works(&s.works),
                 voltage: solution.voltages.get(&id).copied(),
                 low_voltage: (solution.voltages.get(&id))
                     .is_some_and(|v| *v < data.physics.low_voltage_pu),
@@ -261,6 +299,7 @@ impl Snapshot {
                     length_km: line.length_km,
                     rating_a: of.rating_a,
                     closed: line.ends.map(closed),
+                    works: works(&line.works),
                     tripped: line.tripped,
                     heat: line.heat,
                     minutes_to_trip: game.minutes_to_trip(id),
@@ -276,6 +315,10 @@ impl Snapshot {
             gas,
             balance,
             energy: world.energy,
+            money: MoneyView {
+                so_far: world.money,
+                income_per_month: game.income_forecast(),
+            },
             substations,
             lines,
             events: game.events.iter().cloned().collect(),
