@@ -15,7 +15,7 @@ Overloaded lines heat up and trip, and the clock slows down while there is time 
 - **Tools:** 1 selects, 2 draws lines by clicking, 3 places substations.
 - **Map:** drag to move, wheel or + and - to zoom, F for the whole island.
 - **Clock:** Space pauses. The game starts paused, and stands still in a hidden tab. An overload brings it
-  down to normal speed, and to 30 s a second instead of 12 min.
+  down to normal speed, and to 15 s a second instead of 12 min. When a line trips, it stops.
 - **Island:** `?island=7` in the address chooses one. The same number is the same island.
 
 ## Develop

@@ -88,8 +88,8 @@ pub struct Line {
     pub circuit: u32,
     /// Of its conductor, see [`protection`](crate::protection).
     pub heat: f64,
-    /// Whether its protection opened it, and it was not closed since.
-    pub tripped: bool,
+    /// The loading its protection opened it at, if it was not closed since.
+    pub tripped: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -308,7 +308,7 @@ impl World {
             line_type: data.levels[&self.substations[&from].level].line.clone(),
             circuit,
             heat: 0.0,
-            tripped: false,
+            tripped: None,
         };
         self.lines.insert(id, line);
         self.connections += 1;
@@ -374,10 +374,10 @@ impl World {
     }
 
     /// What a line's protection does.
-    pub(crate) fn trip(&mut self, id: Id) {
+    pub(crate) fn trip(&mut self, id: Id, loading: f64) {
         self.switch_line(id, false);
         if let Some(line) = self.lines.get_mut(&id) {
-            line.tripped = true;
+            line.tripped = Some(loading);
         }
     }
 
@@ -394,7 +394,7 @@ impl World {
             if let (BayKind::Line(id), true) = (bay.kind, closed)
                 && let Some(line) = self.lines.get_mut(&id)
             {
-                line.tripped = false;
+                line.tripped = None;
             }
         }
         true

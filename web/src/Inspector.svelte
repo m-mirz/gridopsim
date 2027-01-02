@@ -110,7 +110,7 @@
     <dt>Circuit</dt>
     <dd>{num(line.kv)} kV, {line.conductor}</dd>
   </dl>
-  {#if line.tripped}<p class="alarm">Tripped by its overload protection</p>{/if}
+  {#if line.tripped !== null}<p class="alarm">Tripped by its overload protection</p>{/if}
   <div class="actions">
     <button class="button" onclick={() => apply({ do: 'switch_line', id: line.id, closed: !closed })}>{closed ? 'Switch off' : 'Switch on'}</button>
     <button class="button remove" onclick={() => apply({ do: 'remove_line', id: line.id })}>Remove line</button>

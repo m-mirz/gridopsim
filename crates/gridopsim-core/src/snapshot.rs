@@ -135,8 +135,8 @@ pub struct LineView {
     pub rating_a: f64,
     /// Whether the breaker at each end is closed.
     pub closed: [bool; 2],
-    /// Whether its protection opened it.
-    pub tripped: bool,
+    /// The loading its protection opened it at, if it is open since.
+    pub tripped: Option<f64>,
     /// The conductor's temperature rise as a share of the permissible one.
     pub heat: f64,
     /// If it is overloaded, and its loading stays.

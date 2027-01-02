@@ -6,7 +6,7 @@
 <dialog bind:this={dialog} aria-labelledby="about-title">
   <h2 id="about-title">What is calculated, and what is not</h2>
   <p>
-    Every 15 minutes, every 30 seconds while a line is overloaded, and after every action, the island is solved as an AC power flow by
+    Every 15 minutes, every 15 seconds while a line is overloaded, and after every action, the island is solved as an AC power flow by
     <a href="https://github.com/m-mirz/gridoxide">gridoxide</a>: voltages, active and reactive flows, currents and losses.
     Each substation is a double busbar with a coupler, breakers and disconnectors.
   </p>

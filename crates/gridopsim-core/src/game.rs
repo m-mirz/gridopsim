@@ -171,7 +171,7 @@ impl Game {
             }
         }
         for (id, loading) in trips {
-            self.world.trip(id);
+            self.world.trip(id, loading);
             // What this does to the others is news.
             self.strained.clear();
             let name = self.world.line_name(&self.world.lines[&id]);

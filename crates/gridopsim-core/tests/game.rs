@@ -648,12 +648,12 @@ fn an_overloaded_line_slows_the_clock_and_trips_in_time() {
     }
     let took = (game.world().now - start) as f64 / 60.0;
     assert!(
-        (left..left + 0.5001).contains(&took),
+        (left..left + 0.2501).contains(&took),
         "{took} of {left} min"
     );
     let of = &game.snapshot().lines[1];
-    assert!(of.tripped && of.closed == [false; 2] && of.flow.is_none());
-    assert!(!game.snapshot().lines[0].tripped);
+    assert!(of.tripped.unwrap() > 1.0 && of.closed == [false; 2] && of.flow.is_none());
+    assert_eq!(game.snapshot().lines[0].tripped, None);
     assert_eq!(supplies(&game.snapshot())[0], Supply::Dark);
     let last: Vec<&str> = game.events().map(|e| e.text.as_str()).collect();
     let last = &last[last.len() - 3..];
@@ -671,7 +671,7 @@ fn help_in_time_keeps_a_line_in_service() {
     let (mut game, [first, second]) = two_circuits();
     let switch = |closed| Command::SwitchLine { id: first, closed };
     game.apply(switch(false)).unwrap();
-    (0..4).for_each(|_| game.tick());
+    (0..8).for_each(|_| game.tick());
     let hot = game.world().lines[&second].heat;
     game.apply(switch(true)).unwrap();
     assert!(!game.incident());
@@ -690,10 +690,10 @@ fn a_tripped_line_stays_hot_for_a_while() {
         game.tick();
     }
     game.apply(switch(second, true)).unwrap();
-    assert!(!game.world().lines[&second].tripped);
+    assert_eq!(game.world().lines[&second].tripped, None);
     assert!(game.minutes_to_trip(second).unwrap() < 0.1);
     game.tick();
-    assert!(game.world().lines[&second].tripped);
+    assert!(game.world().lines[&second].tripped.is_some());
     // Both together carry it.
     game.apply(switch(first, true)).unwrap();
     game.apply(switch(second, true)).unwrap();

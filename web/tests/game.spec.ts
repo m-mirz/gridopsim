@@ -167,3 +167,24 @@ test('an overload slows the clock, and a second circuit ends it', async ({ page 
   await expect(incident).toBeHidden();
   await expect(page.getByText('tripped')).toBeHidden();
 });
+
+test('a trip stops the clock and says what it did', async ({ page }) => {
+  test.setTimeout(200_000);
+  await connect(page, 'Port Meridian', 'Norrholm');
+  await connect(page, 'Norrholm', 'Eastvale');
+  await expect(page.getByText('25 of 25 MW')).toBeVisible();
+  const fast = page.getByRole('button', { name: '16×' });
+  await fast.click();
+  await expect(page.getByText('Westhaven wants a connection')).toBeVisible({ timeout: 90_000 });
+  await connect(page, 'Norrholm', 'Westhaven');
+  const incident = page.getByRole('region', { name: 'Incident' });
+  await expect(incident).toContainText('trips in', { timeout: 30_000 });
+  await fast.click();
+  await expect(incident).toContainText('tripped at 10', { timeout: 30_000 });
+  await expect(incident).toContainText('Without power: ');
+  await expect(incident).toContainText('Eastvale');
+  await expect(page.getByRole('button', { name: 'Pause' })).toHaveAttribute('aria-pressed', 'true');
+  await incident.getByRole('button', { name: 'Switch on' }).click();
+  await expect(incident).toContainText('trips in');
+  await expect(incident).not.toContainText('Without power');
+});

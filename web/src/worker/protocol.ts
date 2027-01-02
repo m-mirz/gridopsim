@@ -88,8 +88,8 @@ export interface Line {
   length_km: number;
   rating_a: number;
   closed: [boolean, boolean];
-  /** Whether its protection opened it. */
-  tripped: boolean;
+  /** The loading its protection opened it at, if it is open since. */
+  tripped: number | null;
   /** The conductor's temperature rise as a share of the permissible one. */
   heat: number;
   /** If it is overloaded. */

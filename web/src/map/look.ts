@@ -24,7 +24,7 @@ export const HIGH = 0.8;
 export type Load = 'normal' | 'high' | 'over' | 'off' | 'tripped';
 
 export function loadOf(line: Line): Load {
-  if (line.tripped) return 'tripped';
+  if (line.tripped !== null) return 'tripped';
   if (!line.flow) return 'off';
   if (line.flow.loading > 1) return 'over';
   return line.flow.loading >= HIGH ? 'high' : 'normal';

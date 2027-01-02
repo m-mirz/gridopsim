@@ -36,6 +36,13 @@
 
   const client = new Client(new Worker(new URL('./worker/worker.ts', import.meta.url), { type: 'module' }) as WorkerLike, {
     snapshot: (s, took) => {
+      // A trip stops the clock, so that there is time to see what happened.
+      const open = (of: Snapshot | null) => of?.lines.filter((l) => l.tripped !== null).map((l) => l.id) ?? [];
+      const before = open(snapshot);
+      if (open(s).some((id) => !before.includes(id))) {
+        resumed = 1;
+        run(0);
+      }
       // An incident starts at normal speed, and so does what comes after it.
       if (s.incident && !snapshot?.incident) {
         resumed = 1;
@@ -143,7 +150,7 @@
     {/each}
   </ol>
 
-  {#if snapshot.incident}<Incident {snapshot} bind:selection />{/if}
+  <Incident {snapshot} paused={speed === 0} bind:selection {apply} />
   {#if waiting}
     <p class="hint panel">Drag from Port Meridian to a consumer to build a 110 kV line. Let go over land to add a bend.</p>
   {/if}
