@@ -11,8 +11,11 @@ use crate::world::{Consumer, Energy, Id};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Snapshot {
-    pub tick: u64,
+    /// Seconds since the start.
+    pub now: u64,
     pub date: Date,
+    /// Whether a line is overloaded, and the clock slow.
+    pub incident: bool,
     pub gas: Gas,
     pub balance: Balance,
     pub energy: Energy,
@@ -132,6 +135,12 @@ pub struct LineView {
     pub rating_a: f64,
     /// Whether the breaker at each end is closed.
     pub closed: [bool; 2],
+    /// Whether its protection opened it.
+    pub tripped: bool,
+    /// The conductor's temperature rise as a share of the permissible one.
+    pub heat: f64,
+    /// If it is overloaded, and its loading stays.
+    pub minutes_to_trip: Option<f64>,
     /// `None` without a voltage.
     pub flow: Option<FlowView>,
 }
@@ -161,7 +170,7 @@ impl Snapshot {
     pub(crate) fn of(game: &Game) -> Self {
         let (data, world, solution) = (&game.data, &game.world, &game.solution);
         let time = &data.time;
-        let date = time.date(world.tick);
+        let date = time.date(world.now);
 
         let burn_mw = game.gas_burn_mw();
         let (left_mwh, empty_at) = game.gas_forecast();
@@ -169,7 +178,7 @@ impl Snapshot {
             stock_gwh: world.gas_mwh / MWH_PER_GWH,
             burn_mw,
             left_gwh: left_mwh / MWH_PER_GWH,
-            empty_on: empty_at.map(|tick| time.date(tick)),
+            empty_on: empty_at.map(|at| time.date(at)),
             full_gwh: data.gas.delivery_gwh,
             deliveries_gwh: (date.year + 1..=data.gas.deliveries.len() as u32)
                 .map(|year| game.delivery_gwh(year))
@@ -252,14 +261,18 @@ impl Snapshot {
                     length_km: line.length_km,
                     rating_a: of.rating_a,
                     closed: line.ends.map(closed),
+                    tripped: line.tripped,
+                    heat: line.heat,
+                    minutes_to_trip: game.minutes_to_trip(id),
                     flow: solution.lines.get(&id).map(FlowView::from),
                 }
             })
             .collect();
 
         Self {
-            tick: world.tick,
+            now: world.now,
             date,
+            incident: game.incident(),
             gas,
             balance,
             energy: world.energy,

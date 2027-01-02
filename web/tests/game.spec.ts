@@ -148,3 +148,22 @@ test('the wheel zooms about the pointer, and dragging moves the map', async ({ p
   expect(moved[0] - x).toBeCloseTo(60, 0);
   expect(moved[1] - y).toBeCloseTo(30, 0);
 });
+
+test('an overload slows the clock, and a second circuit ends it', async ({ page }) => {
+  test.setTimeout(150_000);
+  await connect(page, 'Port Meridian', 'Norrholm');
+  await connect(page, 'Norrholm', 'Eastvale');
+  await expect(page.getByText('25 of 25 MW')).toBeVisible();
+  const fast = page.getByRole('button', { name: '16×' });
+  await fast.click();
+  await expect(page.getByText('Westhaven wants a connection')).toBeVisible({ timeout: 90_000 });
+  await connect(page, 'Norrholm', 'Westhaven');
+  // On the first evening with the new town, the line that feeds all three is too small.
+  const incident = page.getByRole('region', { name: 'Incident' });
+  await expect(incident).toContainText('Port Meridian – Norrholm', { timeout: 30_000 });
+  await expect(incident).toContainText('trips in');
+  await expect(page.getByRole('button', { name: '1×', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await connect(page, 'Port Meridian', 'Norrholm');
+  await expect(incident).toBeHidden();
+  await expect(page.getByText('tripped')).toBeHidden();
+});

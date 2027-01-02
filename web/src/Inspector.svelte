@@ -87,6 +87,10 @@
       {const forward = $derived(line.flow.p[0] >= 0)}
       <dt>Loading</dt>
       <dd class={{ alarm: line.flow.loading > 1 }}>{percent(line.flow.loading)}</dd>
+      {#if line.minutes_to_trip !== null}
+        <dt>Trips in</dt>
+        <dd class="alarm">{num(line.minutes_to_trip, 1)} min</dd>
+      {/if}
       <dt>Current</dt>
       <dd>{num(line.flow.amps)} of {num(line.rating_a)} A</dd>
       <dt>Into {nameOf(forward ? line.to : line.from)}</dt>
@@ -99,11 +103,14 @@
       <dt>Rating</dt>
       <dd>{num(line.rating_a)} A</dd>
     {/if}
+    <dt>Conductor's temperature rise</dt>
+    <dd>{percent(line.heat)}</dd>
     <dt>Length</dt>
     <dd>{num(line.length_km, 1)} km</dd>
     <dt>Circuit</dt>
     <dd>{num(line.kv)} kV, {line.conductor}</dd>
   </dl>
+  {#if line.tripped}<p class="alarm">Tripped by its overload protection</p>{/if}
   <div class="actions">
     <button class="button" onclick={() => apply({ do: 'switch_line', id: line.id, closed: !closed })}>{closed ? 'Switch off' : 'Switch on'}</button>
     <button class="button remove" onclick={() => apply({ do: 'remove_line', id: line.id })}>Remove line</button>

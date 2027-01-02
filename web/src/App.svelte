@@ -2,6 +2,7 @@
   import About from './About.svelte';
   import { monthOf, num, timeOf } from './format';
   import Gas from './Gas.svelte';
+  import Incident from './Incident.svelte';
   import Inspector from './Inspector.svelte';
   import MapView, { type Selection, type Tool } from './map/MapView.svelte';
   import { Client, type WorkerLike } from './worker/client';
@@ -35,6 +36,11 @@
 
   const client = new Client(new Worker(new URL('./worker/worker.ts', import.meta.url), { type: 'module' }) as WorkerLike, {
     snapshot: (s, took) => {
+      // An incident starts at normal speed, and so does what comes after it.
+      if (s.incident && !snapshot?.incident) {
+        resumed = 1;
+        if (speed > 1) run(1);
+      }
       snapshot = s;
       ms = took;
     },
@@ -137,6 +143,7 @@
     {/each}
   </ol>
 
+  {#if snapshot.incident}<Incident {snapshot} bind:selection />{/if}
   {#if waiting}
     <p class="hint panel">Drag from Port Meridian to a consumer to build a 110 kV line. Let go over land to add a bend.</p>
   {/if}

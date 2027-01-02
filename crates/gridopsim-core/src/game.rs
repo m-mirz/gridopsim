@@ -5,10 +5,12 @@ use std::collections::{BTreeMap, VecDeque};
 use serde::Serialize;
 
 use crate::command::{Command, Quote, Refusal};
-use crate::data::Data;
+use crate::data::{Data, Pace};
 use crate::island::Point;
-use crate::physics::{Cause, Physics, Solution};
+use crate::physics::{Cause, LineFlow, Physics, Solution};
+use crate::protection::{heat_after, minutes_left};
 use crate::snapshot::{Snapshot, Supply};
+use crate::time::DAY;
 use crate::world::{Id, World};
 
 pub struct Game {
@@ -17,7 +19,7 @@ pub struct Game {
     pub(crate) solution: Solution,
     pub(crate) events: VecDeque<Event>,
     physics: Physics,
-    /// By substation with a low voltage or line overloaded of late: the last tick it was.
+    /// By substation with a low voltage or line overloaded of late: when it last was.
     strained: BTreeMap<Id, u64>,
     events_so_far: u32,
 }
@@ -27,7 +29,8 @@ pub struct Game {
 pub struct Event {
     /// Counts up through the game.
     pub id: u32,
-    pub tick: u64,
+    /// When, in seconds since the start.
+    pub at: u64,
     pub tone: Tone,
     pub text: String,
 }
@@ -45,8 +48,12 @@ pub enum Tone {
 const EVENTS: usize = 50;
 /// How long a low voltage or an overload has to be away to be news when it is back. Longer than a day,
 /// as the same hours bring it back every day.
-const QUIET_DAYS: u64 = 2;
+const QUIET: u64 = 2 * DAY;
 pub(crate) const MWH_PER_GWH: f64 = 1000.0;
+
+fn overloaded(flow: &LineFlow) -> bool {
+    flow.loading > 1.0
+}
 
 impl Game {
     pub fn new(data: Data, seed: u64) -> Self {
@@ -104,15 +111,40 @@ impl Game {
         Quote::of_route(&self.world, from, over)
     }
 
+    /// Whether a line is overloaded: there is little time to act, so the clock runs slowly.
+    pub fn incident(&self) -> bool {
+        self.solution.lines.values().any(overloaded)
+    }
+
+    /// How the clock runs now.
+    fn pace(&self) -> Pace {
+        match self.incident() {
+            true => self.data.time.incident,
+            false => self.data.time.planning,
+        }
+    }
+
+    /// When the tick that runs now ends. Planning ticks keep to the quarters of an hour.
+    fn next_tick(&self) -> u64 {
+        match self.incident() {
+            true => self.world.now + self.data.time.incident.tick_seconds,
+            false => self.data.time.next_planning(self.world.now),
+        }
+    }
+
+    /// Seconds of play at normal speed that the tick that runs now takes.
+    pub fn seconds_to_tick(&self) -> f64 {
+        (self.next_tick() - self.world.now) as f64 / self.pace().speed
+    }
+
     /// Lets one tick pass with the grid as it is, and solves it again for the next.
     pub fn tick(&mut self) {
-        self.count_energy();
-        self.world.tick += 1;
-        if self
-            .world
-            .tick
-            .is_multiple_of(self.data.time.ticks_per_year())
-        {
+        let next = self.next_tick();
+        let seconds = next - self.world.now;
+        self.count_energy(seconds as f64 / 3600.0);
+        self.world.now = next;
+        self.heat_lines(seconds as f64 / 60.0);
+        if next.is_multiple_of(self.data.time.year()) {
             self.deliver();
         }
         self.world.update_demand(&self.data);
@@ -127,6 +159,38 @@ impl Game {
         self.solve();
     }
 
+    /// Warms and cools the lines by what they carried, and trips those that are too hot.
+    fn heat_lines(&mut self, minutes: f64) {
+        let mut trips = Vec::new();
+        for (&id, line) in &mut self.world.lines {
+            let loading = self.solution.lines.get(&id).map_or(0.0, |f| f.loading);
+            let time_constant = self.data.line_types[&line.line_type].thermal_minutes;
+            line.heat = heat_after(line.heat, loading, minutes, time_constant);
+            if loading > 1.0 && line.heat >= 1.0 {
+                trips.push((id, loading));
+            }
+        }
+        for (id, loading) in trips {
+            self.world.trip(id);
+            // What this does to the others is news.
+            self.strained.clear();
+            let name = self.world.line_name(&self.world.lines[&id]);
+            let percent = loading * 100.0;
+            self.tell(
+                Tone::Alarm,
+                format!("{name} tripped: too hot at {percent:.0} % of its rating"),
+            );
+        }
+    }
+
+    /// Minutes until a line trips, if its loading stays. `None` if it is not overloaded.
+    pub fn minutes_to_trip(&self, id: Id) -> Option<f64> {
+        let line = self.world.lines.get(&id)?;
+        let loading = self.solution.lines.get(&id)?.loading;
+        let time_constant = self.data.line_types[&line.line_type].thermal_minutes;
+        minutes_left(line.heat, loading, time_constant)
+    }
+
     /// A year's delivery, a share of a full one, GWh. Years count from 1.
     pub(crate) fn delivery_gwh(&self, year: u32) -> f64 {
         let share = self.data.gas.deliveries.get(year as usize - 1);
@@ -134,7 +198,7 @@ impl Game {
     }
 
     fn deliver(&mut self) {
-        let year = self.data.time.date(self.world.tick).year;
+        let year = self.data.time.date(self.world.now).year;
         let gwh = self.delivery_gwh(year);
         self.world.gas_mwh += gwh * MWH_PER_GWH;
         if gwh > 0.0 {
@@ -151,13 +215,13 @@ impl Game {
             .sum()
     }
 
-    /// What is left of the stock at the end of the year, MWh, and the tick at which it is empty, if it is
-    /// before. Each consumer keeps the share of its demand that it gets now, and the losses go with the
+    /// What is left of the stock at the end of the year, MWh, and when it is empty, if it is before.
+    /// Each consumer keeps the share of its demand that it gets now, and the losses go with the
     /// square of the power.
     pub(crate) fn gas_forecast(&self) -> (f64, Option<u64>) {
         let time = &self.data.time;
-        let year = time.ticks_per_year();
-        let end = self.world.tick - self.world.tick % year + year;
+        let start = self.world.now;
+        let end = start - start % time.year() + time.year();
         let burn = self.gas_burn_mw();
         let shares: Vec<_> = (self.solution.consumers.iter())
             .map(|(id, served)| {
@@ -165,31 +229,33 @@ impl Game {
                 (of, f64::from(served.feeders) / f64::from(of.data.feeders))
             })
             .collect();
-        let served_at = |tick| -> f64 {
+        let served_at = |at| -> f64 {
             let served = (shares.iter())
-                .map(|(of, share)| share * of.data.demand_mw(&self.data, of.since, tick));
+                .map(|(of, share)| share * of.data.demand_mw(&self.data, of.since, at));
             served.sum()
         };
-        let now = served_at(self.world.tick);
+        let now = served_at(start);
         let mut left = self.world.gas_mwh;
         if now <= 0.0 || burn <= 0.0 {
             return (left, None);
         }
         let losses = self.solution.losses_mw / now;
-        for tick in self.world.tick..end {
-            let of_now = served_at(tick) / now;
-            left -=
-                burn * of_now * (1.0 + losses * of_now) / (1.0 + losses) * time.hours_per_tick();
+        let mut at = start;
+        while at < end {
+            let next = time.next_planning(at);
+            let hours = (next - at) as f64 / 3600.0;
+            let of_now = served_at(at) / now;
+            left -= burn * of_now * (1.0 + losses * of_now) / (1.0 + losses) * hours;
             if left <= 0.0 {
-                return (0.0, Some(tick + 1));
+                return (0.0, Some(next));
             }
+            at = next;
         }
         (left, None)
     }
 
     /// The energy of the tick that passes. The last one before the stock is empty is served in full.
-    fn count_energy(&mut self) {
-        let hours = self.data.time.hours_per_tick();
+    fn count_energy(&mut self, hours: f64) {
         let burnt = (self.gas_burn_mw() * hours).min(self.world.gas_mwh);
         let had_gas = self.world.gas_mwh > 0.0;
         self.world.gas_mwh -= burnt;
@@ -237,9 +303,8 @@ impl Game {
                 Supply::Dark => (Tone::Alarm, format!("{name} is without power{why}")),
             });
         }
-        let now = self.world.tick;
-        let quiet = QUIET_DAYS * self.data.time.ticks_per_day();
-        self.strained.retain(|_, last| now - *last <= quiet);
+        let now = self.world.now;
+        self.strained.retain(|_, last| now - *last <= QUIET);
         let low = self.data.physics.low_voltage_pu;
         for (id, &voltage) in &self.solution.voltages {
             if voltage >= low {
@@ -253,17 +318,17 @@ impl Game {
             }
         }
         for (id, flow) in &self.solution.lines {
-            let over = |flow: &crate::physics::LineFlow| flow.loading > 1.0;
-            if !over(flow) {
+            if !overloaded(flow) {
                 continue;
             }
             let known = self.strained.insert(*id, now).is_some();
-            if !known && !before.lines.get(id).is_some_and(over) {
+            if !known && !before.lines.get(id).is_some_and(overloaded) {
                 let name = self.world.line_name(&self.world.lines[id]);
                 let percent = flow.loading * 100.0;
+                let minutes = self.minutes_to_trip(*id).unwrap_or_default().ceil();
                 news.push((
-                    Tone::Warning,
-                    format!("{name} is overloaded: {percent:.0} % of its rating"),
+                    Tone::Alarm,
+                    format!("{name} is overloaded, {percent:.0} %: trips in {minutes:.0} min"),
                 ));
             }
         }
@@ -276,7 +341,7 @@ impl Game {
         self.events_so_far += 1;
         self.events.push_back(Event {
             id: self.events_so_far,
-            tick: self.world.tick,
+            at: self.world.now,
             tone,
             text,
         });

@@ -196,7 +196,7 @@ export class MapScene {
       const { scale } = this.view;
       const marked = line.id === this.selected;
       d.casing.look(marked ? '#17303a' : COLOURS.casing, width + (marked ? 6 : 3), null, scale);
-      d.body.look(COLOURS[load], width, load === 'off' ? DASH.off : null, scale);
+      d.body.look(COLOURS[load], width, load === 'off' || load === 'tripped' ? DASH.off : null, scale);
       d.flow.look(COLOURS.casing, Math.max(1.4, width - 2), DASH.flow, scale);
       d.speed = speedOf(line);
       d.flow.object.visible = d.speed !== 0;

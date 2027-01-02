@@ -1,7 +1,7 @@
 {
   "time": {
-    "tick_minutes": 15,
-    "minutes_per_second": 12,
+    "planning": { "tick_seconds": 900, "speed": 720 },
+    "incident": { "tick_seconds": 30, "speed": 30 },
     "days_per_month": 2,
     "first_month": 10
   },
@@ -25,7 +25,8 @@
       "r_ohm_per_km": 0.1095,
       "x_ohm_per_km": 0.39,
       "c_nf_per_km": 9.2,
-      "rating_a": 680
+      "rating_a": 680,
+      "thermal_minutes": 15
     }
   },
   "profiles": {

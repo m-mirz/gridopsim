@@ -6,7 +6,7 @@
 <dialog bind:this={dialog} aria-labelledby="about-title">
   <h2 id="about-title">What is calculated, and what is not</h2>
   <p>
-    Every tick of 15 minutes, and after every action, the island is solved as an AC power flow by
+    Every 15 minutes, every 30 seconds while a line is overloaded, and after every action, the island is solved as an AC power flow by
     <a href="https://github.com/m-mirz/gridoxide">gridoxide</a>: voltages, active and reactive flows, currents and losses.
     Each substation is a double busbar with a coupler, breakers and disconnectors.
   </p>
@@ -15,9 +15,14 @@
     by a fixed rate every year. All days are working days, and demand does not depend on temperature or voltage. The gas forecast
     follows the same curves, for the consumers supplied now.
   </p>
+  <p>
+    Each line has overload protection with a thermal image of its conductor: the temperature rise follows the square of the current
+    with a time constant of 15 minutes, and the line trips at the permissible rise. The rating is the same in any weather. A tripped line
+    stays open until you close it.
+  </p>
   <p>Not in the game yet:</p>
   <ul>
-    <li>Overloaded lines stay in service. They will trip once protection is in.</li>
+    <li>Overload protection of the lines is the only one: there are no faults, and nothing trips at low voltage but load.</li>
     <li>Consumers are connected at 110 kV, with no 110/20 kV transformer. Their feeders only divide the load for shedding.</li>
     <li>New consumers wait for a connection as long as it takes, and refusing them costs nothing.</li>
     <li>Building is free and takes no time.</li>

@@ -22,8 +22,8 @@ pub struct World {
     pub lines: BTreeMap<Id, Line>,
     pub plants: BTreeMap<Id, Plant>,
     pub consumers: BTreeMap<Id, Consumer>,
-    /// Ticks since the start.
-    pub tick: u64,
+    /// Seconds since the start.
+    pub now: u64,
     /// In stock, MWh of gas.
     pub gas_mwh: f64,
     /// MWh over the whole game.
@@ -86,6 +86,10 @@ pub struct Line {
     pub line_type: String,
     /// From 1, among those between the same substations.
     pub circuit: u32,
+    /// Of its conductor, see [`protection`](crate::protection).
+    pub heat: f64,
+    /// Whether its protection opened it, and it was not closed since.
+    pub tripped: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -106,7 +110,7 @@ pub struct Consumer {
     pub substation: Id,
     pub bay: Id,
     pub data: ConsumerData,
-    /// The tick it appeared at.
+    /// When it appeared.
     pub since: u64,
     /// What it wants now, and the most it wants this year, MW.
     pub demand_mw: f64,
@@ -124,7 +128,7 @@ impl World {
             lines: BTreeMap::new(),
             plants: BTreeMap::new(),
             consumers: BTreeMap::new(),
-            tick: 0,
+            now: 0,
             gas_mwh: 0.0,
             energy: Energy::default(),
             next_id: 1,
@@ -135,10 +139,10 @@ impl World {
         world
     }
 
-    /// Adds the sites that appear at the tick it is now, and returns their consumers.
+    /// Adds the sites that appear at this moment, and returns their consumers.
     pub(crate) fn add_sites(&mut self, data: &Data) -> Vec<Id> {
         let appears = |site: &Site| site.appears.map_or(0, |month| data.time.start_of(month));
-        let now = self.tick;
+        let now = self.now;
         (data.sites.iter())
             .filter(|site| appears(site) == now)
             .filter_map(|site| self.add_site(data, site))
@@ -195,23 +199,23 @@ impl World {
             substation,
             bay,
             data: of.clone(),
-            since: self.tick,
-            demand_mw: of.demand_mw(data, self.tick, self.tick),
-            peak_mw: of.peak_of_year_mw(data, self.tick, self.tick),
+            since: self.now,
+            demand_mw: of.demand_mw(data, self.now, self.now),
+            peak_mw: of.peak_of_year_mw(data, self.now, self.now),
             connected: false,
         };
         self.consumers.insert(id, consumer);
         Some(id)
     }
 
-    /// Sets what the consumers want to that of the tick it is now.
+    /// Sets what the consumers want to that of this moment.
     pub(crate) fn update_demand(&mut self, data: &Data) {
-        let new_year = self.tick.is_multiple_of(data.time.ticks_per_year());
+        let new_year = self.now.is_multiple_of(data.time.year());
         for consumer in self.consumers.values_mut() {
-            consumer.demand_mw = consumer.data.demand_mw(data, consumer.since, self.tick);
+            consumer.demand_mw = consumer.data.demand_mw(data, consumer.since, self.now);
             if new_year {
                 let (of, since) = (&consumer.data, consumer.since);
-                consumer.peak_mw = of.peak_of_year_mw(data, since, self.tick);
+                consumer.peak_mw = of.peak_of_year_mw(data, since, self.now);
             }
         }
     }
@@ -303,6 +307,8 @@ impl World {
             length_km,
             line_type: data.levels[&self.substations[&from].level].line.clone(),
             circuit,
+            heat: 0.0,
+            tripped: false,
         };
         self.lines.insert(id, line);
         self.connections += 1;
@@ -360,6 +366,21 @@ impl World {
         bays.iter().find(|b| b.id == bay)
     }
 
+    /// Opens or closes the breakers at both ends.
+    pub fn switch_line(&mut self, id: Id, closed: bool) {
+        for end in self.lines[&id].ends {
+            self.set_breaker(end.substation, end.bay, closed);
+        }
+    }
+
+    /// What a line's protection does.
+    pub(crate) fn trip(&mut self, id: Id) {
+        self.switch_line(id, false);
+        if let Some(line) = self.lines.get_mut(&id) {
+            line.tripped = true;
+        }
+    }
+
     /// Whether there is such a bay.
     pub fn set_breaker(&mut self, substation: Id, bay: Id, closed: bool) -> bool {
         let Some(bay) = (self.substations.get_mut(&substation))
@@ -370,6 +391,11 @@ impl World {
         if bay.breaker != closed {
             bay.breaker = closed;
             self.connections += 1;
+            if let (BayKind::Line(id), true) = (bay.kind, closed)
+                && let Some(line) = self.lines.get_mut(&id)
+            {
+                line.tripped = false;
+            }
         }
         true
     }

@@ -63,10 +63,9 @@ impl JsGame {
         Ok(serde_json::to_string(&self.0.quote_route(from, &over))?)
     }
 
-    /// Seconds of play at normal speed that a tick takes.
-    #[wasm_bindgen(js_name = secondsPerTick)]
-    pub fn seconds_per_tick(&self) -> f64 {
-        let time = &self.0.data().time;
-        f64::from(time.tick_minutes) / time.minutes_per_second
+    /// Seconds of play at normal speed that the tick that runs now takes.
+    #[wasm_bindgen(js_name = secondsToTick)]
+    pub fn seconds_to_tick(&self) -> f64 {
+        self.0.seconds_to_tick()
     }
 }
