@@ -115,9 +115,9 @@
   />
 
   <div class="top panel">
-    <div class="date" data-testid="date">
-      <strong>{monthOf(snapshot.date)}, year {snapshot.date.year}</strong>
-      <span>day {snapshot.date.day} of 2, {timeOf(snapshot.date)}</span>
+    <div class="date" data-testid="date" title="Each month is played as two days">
+      <strong>{snapshot.date.day === 1 ? 'Early' : 'Late'} {monthOf(snapshot.date)}</strong>
+      <span>year {snapshot.date.year}, {timeOf(snapshot.date)}</span>
     </div>
     <div class="group" role="group" aria-label="Speed">
       {#each SPEEDS as s (s.speed)}
